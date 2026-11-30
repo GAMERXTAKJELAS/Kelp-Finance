@@ -97,6 +97,13 @@ ul { list-style: none; margin: 0; padding: 0; }
 .link-btn { color: var(--primary); font-weight: 600; }
 .link-btn:hover { text-decoration: underline; }
 
+/* Google button (white, per Google branding guidelines) */
+.btn-google { width: 100%; height: 44px; background: #fff; color: #1f1f1f; border-color: #747775; font-weight: 500; }
+.btn-google:hover { background: #f6f6f6; }
+.btn-google svg { width: 18px; height: 18px; }
+.divider { display: flex; align-items: center; gap: 12px; margin: 20px 0; color: var(--muted-foreground); font-size: 0.75rem; }
+.divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+
 /* ---------- forms ---------- */
 .field { display: grid; gap: 6px; }
 label { font-size: 0.875rem; font-weight: 600; }

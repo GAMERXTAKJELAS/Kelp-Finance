@@ -58,6 +58,19 @@
 
   render();
 
+  // Errors sent back from the Google sign-in redirect.
+  const GOOGLE_ERRORS = {
+    google_unavailable: "Google sign-in is not set up yet.",
+    google_cancelled: "Google sign-in was cancelled.",
+    google_unverified: "Your Google email is not verified.",
+    google_failed: "Google sign-in failed. Please try again.",
+  };
+  const authError = params.get("error");
+  if (authError && GOOGLE_ERRORS[authError]) {
+    Kelp.toast(GOOGLE_ERRORS[authError], "error");
+    history.replaceState(null, "", location.pathname);
+  }
+
   // Already signed in? Skip the form.
   Kelp.api("/api/me")
     .then((data) => {

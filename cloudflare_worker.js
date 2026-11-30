@@ -64,6 +64,8 @@ async function route(request, env, url) {
   if (path === "/api/auth/signup" && method === "POST") return signup(request, env, url);
   if (path === "/api/auth/login" && method === "POST") return login(request, env, url);
   if (path === "/api/auth/logout" && method === "POST") return logout(request, env, url);
+  if (path === "/api/auth/google" && method === "GET") return googleStart(env, url);
+  if (path === "/api/auth/google/callback" && method === "GET") return googleCallback(request, env, url);
   if (path === "/api/me" && method === "GET") return json({ user: await getSession(request, env) });
 
   // Everything below needs a signed-in user.
@@ -367,6 +369,132 @@ async function logout(request, env, url) {
   const token = tokenFromRequest(request);
   if (token) await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?1").bind(await sha256Hex(token)).run();
   return json({ ok: true }, 200, { "Set-Cookie": clearCookie(url.protocol === "https:") });
+}
+
+/* ---- Sign in with Google (OAuth 2.0 authorization code flow) ---- */
+// Needs two Worker secrets: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.
+const OAUTH_COOKIE = "kelp_oauth";
+
+function redirect(location, cookies = []) {
+  const headers = new Headers({ Location: location, "Cache-Control": "no-store" });
+  for (const c of cookies) headers.append("Set-Cookie", c);
+  return new Response(null, { status: 302, headers });
+}
+
+const oauthCookie = (value, maxAge, secure) =>
+  `${OAUTH_COOKIE}=${value}; Path=/api/auth/google; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
+
+function decodeJwtPayload(jwt) {
+  const part = String(jwt || "").split(".")[1];
+  if (!part) return null;
+  try {
+    const b64 = part.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(part.length / 4) * 4, "=");
+    return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))));
+  } catch {
+    return null;
+  }
+}
+
+function googleStart(env, url) {
+  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return redirect("/account?error=google_unavailable");
+  const secure = url.protocol === "https:";
+  const state = randomHex(16);
+  const params = new URLSearchParams({
+    client_id: env.GOOGLE_CLIENT_ID,
+    redirect_uri: `${url.origin}/api/auth/google/callback`,
+    response_type: "code",
+    scope: "openid email profile",
+    state,
+    prompt: "select_account",
+  });
+  return redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params}`, [oauthCookie(state, 600, secure)]);
+}
+
+async function googleCallback(request, env, url) {
+  const secure = url.protocol === "https:";
+  const clear = oauthCookie("", 0, secure);
+  const fail = (code) => redirect(`/account?error=${code}`, [clear]);
+
+  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return fail("google_unavailable");
+  if (url.searchParams.get("error")) return fail("google_cancelled");
+
+  const code = url.searchParams.get("code");
+  const state = url.searchParams.get("state");
+  const cookieMatch = (request.headers.get("Cookie") || "").match(new RegExp(`(?:^|;\\s*)${OAUTH_COOKIE}=([0-9a-f]{32})`));
+  if (!code || !state || !cookieMatch || !safeEqual(state, cookieMatch[1])) return fail("google_failed");
+
+  // Exchange the one-time code for tokens. The id_token comes straight from Google over HTTPS.
+  let tokens;
+  try {
+    const res = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code,
+        client_id: env.GOOGLE_CLIENT_ID,
+        client_secret: env.GOOGLE_CLIENT_SECRET,
+        redirect_uri: `${url.origin}/api/auth/google/callback`,
+        grant_type: "authorization_code",
+      }),
+    });
+    if (!res.ok) {
+      console.error("Google token exchange failed:", res.status, await res.text());
+      return fail("google_failed");
+    }
+    tokens = await res.json();
+  } catch (err) {
+    console.error("Google token request error:", err);
+    return fail("google_failed");
+  }
+
+  const claims = decodeJwtPayload(tokens && tokens.id_token);
+  const okIssuer = claims && (claims.iss === "https://accounts.google.com" || claims.iss === "accounts.google.com");
+  if (
+    !claims ||
+    !okIssuer ||
+    claims.aud !== env.GOOGLE_CLIENT_ID ||
+    !(Number(claims.exp) * 1000 > Date.now()) ||
+    typeof claims.sub !== "string" ||
+    typeof claims.email !== "string"
+  ) {
+    return fail("google_failed");
+  }
+  if (claims.email_verified !== true) return fail("google_unverified");
+
+  const sub = claims.sub;
+  const email = claims.email.trim().toLowerCase();
+  const dummyHash = randomHex(32); // Google-only accounts get a random password nobody knows
+  const dummySalt = randomHex(16);
+
+  let user = await env.DB.prepare("SELECT id FROM users WHERE google_sub = ?1").bind(sub).first();
+  if (!user) {
+    const byEmail = await env.DB.prepare("SELECT id, google_sub FROM users WHERE email = ?1").bind(email).first();
+    if (byEmail) {
+      if (byEmail.google_sub) return fail("google_failed");
+      // Link Google to the existing account. The old password and sessions are wiped, so anyone who
+      // registered this email before its real owner cannot keep access.
+      await env.DB.batch([
+        env.DB.prepare(
+          "UPDATE users SET google_sub = ?1, pw_hash = ?2, pw_salt = ?3, failed_attempts = 0, locked_until = NULL WHERE id = ?4",
+        ).bind(sub, dummyHash, dummySalt, byEmail.id),
+        env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(byEmail.id),
+      ]);
+      user = byEmail;
+    } else {
+      const id = crypto.randomUUID();
+      const name = (typeof claims.name === "string" && claims.name.trim().slice(0, 50)) || email.split("@")[0] || null;
+      await env.DB.batch([
+        env.DB.prepare(
+          "INSERT INTO users (id, email, display_name, pw_hash, pw_salt, google_sub) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        ).bind(id, email, name, dummyHash, dummySalt, sub),
+        env.DB.prepare("INSERT INTO accounts (id, user_id, name) VALUES (?1, ?2, 'Main')").bind(crypto.randomUUID(), id),
+      ]);
+      user = { id };
+    }
+  }
+
+  const sessionCookie = await startSession(env, user.id, url);
+  return redirect("/dashboard", [sessionCookie, clear]);
 }
 
 /* ------------------------------------------------------------------ */

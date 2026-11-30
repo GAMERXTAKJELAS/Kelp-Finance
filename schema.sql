@@ -13,8 +13,10 @@ CREATE TABLE IF NOT EXISTS users (
   pw_salt         TEXT NOT NULL,
   failed_attempts INTEGER NOT NULL DEFAULT 0,
   locked_until    TEXT,
+  google_sub      TEXT,                           -- Google account ID (Sign in with Google)
   created_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_idx ON users(google_sub);
 
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
