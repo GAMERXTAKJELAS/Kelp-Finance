@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dashboard — Kelp Finance</title>
+  <meta name="description" content="Your accounts, income, bills, expenses, savings and AI money coach." />
+  <meta name="robots" content="noindex" />
+  <meta name="theme-color" content="#4fb3b0" />
+  <link rel="icon" href="/favicon.ico" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/index.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="container">
+      <a href="/" class="logo">
+        <span class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 21c0-6-4-8-4-12a4 4 0 0 1 4-4"/><path d="M12 21c0-5 4-7 4-11"/><circle cx="17" cy="5" r="1.2" fill="currentColor" stroke="none"/></svg></span>
+        <span class="logo-text">Kelp Finance</span>
+      </a>
+      <div class="row" style="gap:12px">
+        <span class="small muted" id="greeting"></span>
+        <button class="btn btn-ghost btn-sm" id="signout" type="button"></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container page">
+    <div class="page-head">
+      <div>
+        <h1>Your money</h1>
+        <p class="small muted" id="overall" style="margin-top:4px">&nbsp;</p>
+      </div>
+      <div class="month-switch">
+        <button class="btn btn-ghost btn-icon" id="prev" type="button" aria-label="Previous month"></button>
+        <span class="label" id="month-label"></span>
+        <button class="btn btn-ghost btn-icon" id="next" type="button" aria-label="Next month"></button>
+        <button class="btn btn-soft btn-sm" id="today" type="button" hidden>Today</button>
+      </div>
+    </div>
+
+    <div class="accounts" id="accounts"></div>
+
+    <div class="cols" id="content" hidden>
+      <div class="stack" id="main"></div>
+      <aside class="side" id="coach"></aside>
+    </div>
+  </main>
+
+  <!-- Add / edit entry -->
+  <dialog id="entry-dialog">
+    <h2 id="entry-title-h"></h2>
+    <p class="desc" id="entry-desc"></p>
+    <form class="form" id="entry-form" method="dialog" novalidate>
+      <div class="field">
+        <label for="entry-title">Title</label>
+        <input class="input" id="entry-title" maxlength="100" />
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <label for="entry-amount">Amount (RM)</label>
+          <input class="input num" id="entry-amount" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0.00" />
+        </div>
+        <div class="field">
+          <label for="entry-date">Date</label>
+          <input class="input" id="entry-date" type="date" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="entry-note">Note <span class="muted" id="entry-note-opt" style="font-weight:400">(optional)</span></label>
+        <textarea class="textarea" id="entry-note" maxlength="500" rows="3"></textarea>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" type="button" data-close>Cancel</button>
+        <button class="btn btn-hero" type="submit" id="entry-save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- New / rename account -->
+  <dialog id="account-dialog" class="narrow">
+    <h2 id="account-dialog-title"></h2>
+    <form class="form" id="account-form" method="dialog" novalidate>
+      <div class="field">
+        <label for="account-name">Name</label>
+        <input class="input" id="account-name" maxlength="60" placeholder="e.g. Maybank, Touch 'n Go, Side hustle" />
+      </div>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" type="button" data-close>Cancel</button>
+        <button class="btn btn-hero" type="submit" id="account-save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Confirm delete account -->
+  <dialog id="delete-dialog" class="narrow">
+    <h2 id="delete-title"></h2>
+    <p class="desc">All income, bills, expenses, savings and AI summaries in this account will be removed for good.</p>
+    <div class="dialog-actions" style="margin-top:20px">
+      <button class="btn btn-ghost" type="button" data-close>Keep it</button>
+      <button class="btn btn-hero" type="button" id="delete-confirm">Delete</button>
+    </div>
+  </dialog>
+
+  <script src="/common.js"></script>
+  <script src="/dashboard.js"></script>
+</body>
+</html>

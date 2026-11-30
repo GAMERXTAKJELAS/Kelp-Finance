@@ -1,0 +1,13 @@
+cloudflare_worker.js
+wrangler.json
+schema.sql
+README.md
+.assetsignore
+.gitignore
+.dev.vars
+.env
+.env.*
+.git
+.wrangler
+node_modules
+useless_files

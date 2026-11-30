@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sign in or sign up — Kelp Finance</title>
+  <meta name="description" content="Sign in to Kelp Finance or create a free account to start tracking your money." />
+  <meta name="theme-color" content="#4fb3b0" />
+  <link rel="icon" href="/favicon.ico" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/index.css" />
+</head>
+<body class="bg-hero">
+  <div class="auth-wrap">
+    <a href="/" class="logo">
+      <span class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 21c0-6-4-8-4-12a4 4 0 0 1 4-4"/><path d="M12 21c0-5 4-7 4-11"/><circle cx="17" cy="5" r="1.2" fill="currentColor" stroke="none"/></svg></span>
+      <span class="logo-text">Kelp Finance</span>
+    </a>
+
+    <div class="surface auth-card">
+      <h1 id="title">Welcome back</h1>
+      <p class="muted small" id="subtitle" style="margin-top:6px">Sign in to see your accounts.</p>
+
+      <form class="form" id="form" style="margin-top:24px" novalidate>
+        <div class="field" id="name-field" hidden>
+          <label for="name">Your name</label>
+          <input class="input" id="name" type="text" maxlength="50" placeholder="Aina" autocomplete="name" />
+        </div>
+        <div class="field">
+          <label for="email">Email</label>
+          <input class="input" id="email" type="email" required autocomplete="email" />
+        </div>
+        <div class="field">
+          <label for="password">Password</label>
+          <input class="input" id="password" type="password" required minlength="8" autocomplete="current-password" />
+          <p class="tiny muted" id="pw-hint" hidden>At least 8 characters.</p>
+        </div>
+        <button class="btn btn-hero" style="height:44px" type="submit" id="submit">Sign in</button>
+      </form>
+
+      <p class="center small muted" style="margin-top:24px" id="switch"></p>
+    </div>
+
+    <a href="/" class="center small muted" style="margin-top:24px">← Back to home</a>
+  </div>
+
+  <script src="/common.js"></script>
+  <script src="/account.js"></script>
+</body>
+</html>

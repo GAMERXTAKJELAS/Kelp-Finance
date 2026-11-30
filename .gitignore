@@ -1,0 +1,21 @@
+# Old React/Supabase/Lovable files kept only for reference
+useless_files/
+
+# Secrets
+.env
+.env.*
+.dev.vars
+
+# Cloudflare / tooling
+.wrangler/
+node_modules/
+.output/
+dist/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea
+*.log
