@@ -784,7 +784,7 @@ async function carryInto(env, userId, accountId, m) {
     if (src.some((r) => r.kind === "passive_income")) {
       const { results: past } = await env.DB.prepare(
         "SELECT series_id, amount_sen FROM entries WHERE user_id = ?1 AND account_id = ?2 AND kind = 'passive_income' AND entry_date < ?3 " +
-          "AND series_id IS NOT NULL ORDER BY entry_date DESC LIMIT 200",
+          "AND estimated = 0 AND series_id IS NOT NULL ORDER BY entry_date DESC LIMIT 200",
       )
         .bind(userId, accountId, cur.start)
         .all();
@@ -852,7 +852,7 @@ async function carryInto(env, userId, accountId, m) {
 async function openingFor(env, userId, accountId, start) {
   let sql =
     "SELECT COALESCE(SUM(CASE WHEN kind IN ('active_income','passive_income') THEN amount_sen ELSE -amount_sen END), 0) AS bal, " +
-    "COALESCE(SUM(CASE WHEN kind = 'saving' THEN amount_sen ELSE 0 END), 0) AS saved FROM entries WHERE user_id = ?1 AND entry_date < ?2";
+    "COALESCE(SUM(CASE WHEN kind = 'saving' THEN amount_sen ELSE 0 END), 0) AS saved FROM entries WHERE user_id = ?1 AND entry_date < ?2 AND estimated = 0";
   const binds = [userId, start];
   if (accountId) {
     sql += " AND account_id = ?3";
@@ -870,7 +870,7 @@ async function monthlyHistory(env, userId, accountId) {
       "SUM(CASE WHEN kind = 'bill' THEN amount_sen ELSE 0 END) AS bills, " +
       "SUM(CASE WHEN kind = 'expense' THEN amount_sen ELSE 0 END) AS expenses, " +
       "SUM(CASE WHEN kind = 'saving' THEN amount_sen ELSE 0 END) AS savings " +
-      "FROM entries WHERE user_id = ?1 AND account_id = ?2 GROUP BY period ORDER BY period",
+      "FROM entries WHERE user_id = ?1 AND account_id = ?2 AND estimated = 0 GROUP BY period ORDER BY period",
   )
     .bind(userId, accountId)
     .all();
@@ -938,24 +938,53 @@ async function listEntries(url, env, user) {
   }
 
   const { opening, saved_before } = await openingFor(env, user.id, accountId, start);
-  return json({ current, previous, opening, saved_before, passive_history: passiveHistory });
+
+  // Passive income from earlier months that is still only a guess: the user should confirm what really arrived.
+  const { results: pend } = await env.DB.prepare(
+    `SELECT ${ENTRY_COLS} FROM entries WHERE user_id = ?1 AND account_id = ?2 AND kind = 'passive_income' AND estimated = 1 ` +
+      "AND entry_date < ?3 AND entry_date >= ?4 ORDER BY entry_date DESC LIMIT 10",
+  )
+    .bind(user.id, accountId, start, periodRange(shiftPeriod(period, -6)).start)
+    .all();
+
+  return json({ current, previous, opening, saved_before, passive_history: passiveHistory, pending_estimates: pend.map(toEntry) });
 }
 
 /** Totals per kind across all of the user's accounts, summed by the database. */
 async function entryTotals(url, env, user) {
   const period = vPeriod(url.searchParams.get("period"));
+  const todayParam = url.searchParams.get("today");
+  const today = todayParam ? vDate(todayParam) : null; // the browser's date, so "today" matches the user's clock
   const { start, end } = periodRange(period);
 
   const { results: accs } = await env.DB.prepare("SELECT id FROM accounts WHERE user_id = ?1").bind(user.id).all();
   for (const a of accs) await ensureMonths(env, user.id, a.id, period);
 
+  const settledEnd = today ? (today < end ? today : end) : end;
+
+  // Settled = dated today or earlier. Upcoming = dated later (bills still to pay, income still to come).
   const { results } = await env.DB.prepare(
-    "SELECT kind, SUM(amount_sen) AS total FROM entries WHERE user_id = ?1 AND entry_date >= ?2 AND entry_date <= ?3 GROUP BY kind",
+    "SELECT kind, SUM(amount_sen) AS total FROM entries WHERE user_id = ?1 AND entry_date >= ?2 AND entry_date <= ?3 AND estimated = 0 GROUP BY kind",
+  )
+    .bind(user.id, start, settledEnd)
+    .all();
+  const { results: later } = await env.DB.prepare(
+    "SELECT kind, SUM(amount_sen) AS total FROM entries WHERE user_id = ?1 AND entry_date >= ?2 AND entry_date > ?3 AND entry_date <= ?4 AND estimated = 0 GROUP BY kind",
+  )
+    .bind(user.id, start, settledEnd, end)
+    .all();
+  const exp = await env.DB.prepare(
+    "SELECT COALESCE(SUM(amount_sen), 0) AS total FROM entries WHERE user_id = ?1 AND entry_date >= ?2 AND entry_date <= ?3 AND estimated = 1",
   )
     .bind(user.id, start, end)
-    .all();
+    .first();
   const { opening } = await openingFor(env, user.id, null, start);
-  return json({ totals: results.map((r) => ({ kind: r.kind, amount: r.total / 100 })), opening });
+  return json({
+    totals: results.map((r) => ({ kind: r.kind, amount: r.total / 100 })),
+    upcoming: later.map((r) => ({ kind: r.kind, amount: r.total / 100 })),
+    opening,
+    expected_passive: (exp ? exp.total : 0) / 100,
+  });
 }
 
 async function createEntry(request, env, user) {
@@ -1288,14 +1317,15 @@ async function generateInsight(request, env, user) {
   const previous = all.filter((r) => r.entry_date.startsWith(prevPeriod));
   if (current.length === 0) throw new ApiError("no_entries", 400);
 
-  const s = summarize(current);
-  const p = summarize(previous);
+  const s = summarize(current.filter((r) => !r.estimated));
+  const p = summarize(previous.filter((r) => !r.estimated));
+  const expectedPassive = Math.round(current.filter((r) => r.estimated).reduce((a, r) => a + r.amount, 0) * 100) / 100;
   const { opening } = await openingFor(env, user.id, account.id, periodRange(period).start);
 
   const lines = current
     .map((r) => {
       const tags = [];
-      if (r.estimated) tags.push("estimate, not yet confirmed");
+      if (r.estimated) tags.push("estimate, NOT counted in the totals because it has not been confirmed yet");
       if (r.promo_until && r.regular_price !== null) tags.push(`promo until ${periodLabel(r.promo_until)}, then ${formatRM(r.regular_price)}`);
       else if (r.regular_price !== null && r.regular_price > r.amount) tags.push(`discounted from ${formatRM(r.regular_price)}`);
       if (r.note) tags.push(`note: ${r.note}`);
@@ -1329,6 +1359,7 @@ async function generateInsight(request, env, user) {
   const prompt = `Account: "${account.name}" — ${periodLabel(period)}
 Carried over from earlier months: ${formatRM(opening)}.
 Totals this month: active income ${formatRM(s.activeIncome)}, passive income ${formatRM(s.passiveIncome)}, bills ${formatRM(s.bills)}, expenses ${formatRM(s.expenses)}, savings ${formatRM(s.savings)}, left this month ${formatRM(s.balance)}, savings rate ${s.savingsRate}%.
+${expectedPassive > 0 ? `Passive income still only an estimate (not received, not counted): ${formatRM(expectedPassive)}.` : ""}
 ${previous.length ? `Previous month totals: income ${formatRM(p.totalIncome)}, bills ${formatRM(p.bills)}, expenses ${formatRM(p.expenses)}, savings ${formatRM(p.savings)}.` : "No data for the previous month."}
 
 Entries this month:

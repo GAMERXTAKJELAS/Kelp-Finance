@@ -256,6 +256,7 @@ label { font-size: 0.875rem; font-weight: 600; }
 .chip-repeat { background: var(--muted); color: var(--muted-foreground); }
 .was { text-decoration: line-through; color: var(--muted-foreground); font-size: 0.75rem; font-weight: 500; margin-right: 6px; }
 .entries .amt { text-align: right; }
+.est-amt { color: var(--muted-foreground); font-style: italic; }
 .carry-row { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding: 8px 12px; border-radius: 12px; background: oklch(1 0 0 / 0.7); font-size: 0.8125rem; }
 .fieldset-box { display: grid; gap: 12px; padding: 12px; border: 1px dashed var(--input); border-radius: 14px; background: var(--muted); }
 .check { display: flex; align-items: center; gap: 8px; font-size: 0.875rem; font-weight: 600; cursor: pointer; }

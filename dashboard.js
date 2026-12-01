@@ -27,6 +27,9 @@
     renameTarget: null,
     deleteTarget: null,
     removeTarget: null,
+    pending: [],
+    upcoming: [],
+    expectedAll: 0,
   };
 
   const active = () => state.accounts.find((a) => a.id === state.accountId) || null;
@@ -41,6 +44,15 @@
     return new Date(y, m - 1, 1).toLocaleDateString("en-MY", { month: "short", year: "2-digit" });
   };
   const discountOf = (e) => (e.regular_price !== null && e.regular_price > e.amount ? e.regular_price - e.amount : 0);
+  // Estimates are guesses: they are listed, but never counted as money received.
+  const counted = (list) => list.filter((e) => !e.estimated);
+  const expectedOf = (list) => Math.round(list.filter((e) => e.estimated).reduce((a, e) => a + e.amount, 0) * 100) / 100;
+  // Items dated after today have not happened yet, so they are not part of "money available now".
+  const todayStr = () => {
+    const d = new Date();
+    return toPeriod(d) + "-" + String(d.getDate()).padStart(2, "0");
+  };
+  const isProjected = () => state.period > toPeriod(new Date());
 
   /* ---------- URL <-> state ---------- */
   function readUrl() {
@@ -74,11 +86,16 @@
     $("month-label").textContent = periodLabel(state.period);
     $("today").hidden = state.period === toPeriod(new Date());
 
-    const all = summarize(state.totals);
-    const closing = Math.round((state.totalsOpening + all.balance) * 100) / 100;
+    const settled = summarize(state.totals);
+    const later = summarize(state.upcoming);
+    const projected = isProjected();
+    const closing = Math.round((state.totalsOpening + settled.balance + (projected ? later.balance : 0)) * 100) / 100;
     $("overall").innerHTML =
       "All accounts in " + esc(periodLabel(state.period)) + ': <span class="num semibold' + (closing < 0 ? " t-danger" : "") + '">' +
-      esc(formatRM(closing)) + "</span> available · " + esc(formatRM(all.totalIncome)) + " in this month · " + esc(formatRM(all.savings)) + " saved";
+      esc(formatRM(closing)) + "</span> " + (projected ? "projected" : "available now") + " · " +
+      esc(formatRM(settled.totalIncome + later.totalIncome)) + " income this month · " + esc(formatRM(settled.savings + later.savings)) + " saved" +
+      (!projected && state.upcoming.length > 0 ? " · " + esc(formatRM(later.balance)) + " still to come" : "") +
+      (state.expectedAll > 0 ? " · " + esc(formatRM(state.expectedAll)) + " expected (not counted yet)" : "");
   }
 
   function renderAccounts() {
@@ -105,6 +122,9 @@
 
   function chipsFor(e) {
     let out = "";
+    if (!e.estimated && !isProjected() && e.entry_date > todayStr()) {
+      out += ' <span class="chip chip-repeat" title="Dated later, so not counted in what you have today">upcoming</span>';
+    }
     if (e.estimated) out += ' <span class="chip chip-est" title="Guessed from your past months. Tap to enter the real amount.">estimate</span>';
     if (e.promo_until && e.regular_price !== null) {
       out += ' <span class="chip chip-promo" title="Switches to ' + esc(formatRM(e.regular_price)) + ' after the promo">promo until ' + esc(shortMonth(e.promo_until)) + "</span>";
@@ -116,7 +136,8 @@
     const meta = KINDS[kind];
     const list = byKind(state.current, kind);
     const prev = byKind(state.previous, kind);
-    const total = list.reduce((a, e) => a + e.amount, 0);
+    const total = list.filter((e) => !e.estimated).reduce((a, e) => a + e.amount, 0);
+    const expected = expectedOf(list);
 
     let body;
     if (list.length === 0) {
@@ -138,7 +159,7 @@
               '<button type="button" class="main" data-act="edit" data-id="' + esc(e.id) + '" aria-label="Edit ' + esc(e.title) + '">' +
               '<p class="title truncate">' + esc(e.title) + chipsFor(e) + "</p>" +
               '<p class="tiny muted truncate">' + esc(date) + (e.note ? " · " + esc(e.note) : "") + "</p></button>" +
-              '<span class="amt">' + was + '<span class="num small semibold">' + esc(formatRM(e.amount)) + "</span></span>" +
+              '<span class="amt">' + was + '<span class="num small semibold' + (e.estimated ? " est-amt" : "") + '">' + (e.estimated ? "~" : "") + esc(formatRM(e.amount)) + "</span></span>" +
               '<button type="button" class="del" data-act="remove" data-id="' + esc(e.id) + '" aria-label="Delete ' + esc(e.title) + '">' + ICONS.trash + "</button>" +
               "</li>"
             );
@@ -146,24 +167,34 @@
           .join("") +
         "</ul>" +
         (kind === "passive_income" && list.some((e) => e.estimated)
-          ? '<p class="tiny muted" style="margin-top:12px">Passive income changes from month to month. Items marked <b>estimate</b> use the average of your last 3 months. Tap one and enter what you really received.</p>'
+          ? '<p class="tiny muted" style="margin-top:12px">Passive income changes from month to month. Items marked <b>estimate</b> use the average of your last confirmed months and are <b>not counted</b> until you tap them and enter what you really received.</p>'
           : "");
     }
 
     return (
       '<section class="surface section"><header class="section-head"><div>' +
       '<div class="row"><span class="dot bg-' + meta.tone + '"></span><h2>' + esc(meta.label) + "</h2></div>" +
-      '<p class="num section-total t-' + meta.tone + '">' + esc(formatRM(total)) + "</p></div>" +
+      '<p class="num section-total t-' + meta.tone + '">' + esc(formatRM(total)) + "</p>" +
+      (expected > 0 ? '<p class="tiny muted">+ ' + esc(formatRM(expected)) + " expected, not counted yet</p>" : "") + "</div>" +
       '<button type="button" class="btn btn-soft btn-sm" data-act="add" data-kind="' + kind + '">' + ICONS.plus + " Add</button></header>" +
       body + "</section>"
     );
   }
 
   function summaryHtml(s, accountName) {
-    const closing = Math.round((state.opening + s.balance) * 100) / 100;
+    const projected = isProjected();
+    const roundTo = (n) => Math.round(n * 100) / 100;
+    const sNow = summarize(counted(state.current).filter((e) => e.entry_date <= todayStr()));
+    const sUp = summarize(counted(state.current).filter((e) => e.entry_date > todayStr()));
+    const hasUpcoming = !projected && counted(state.current).some((e) => e.entry_date > todayStr());
+    const endBalance = roundTo(state.opening + s.balance);
+    const closing = projected ? endBalance : roundTo(state.opening + sNow.balance);
+    const carry = (label, value, extra) =>
+      '<div class="carry-row"' + (extra || "") + '><span class="muted">' + label + '</span><span class="num semibold' + (value < 0 ? " t-danger" : "") + '">' + esc(formatRM(value)) + "</span></div>";
     const pct = (v) => (s.totalIncome > 0 ? Math.min(100, (v / s.totalIncome) * 100) : 0);
     const out = s.bills + s.expenses + s.savings;
     const discount = Math.round(state.current.reduce((a, e) => a + discountOf(e), 0) * 100) / 100;
+    const expected = expectedOf(state.current);
     const savedSoFar = Math.round((state.savedBefore + s.savings) * 100) / 100;
     const sign = (v) => (v < 0 ? "\u2212 " : "+ ");
     const rows = [
@@ -175,11 +206,13 @@
     ];
     return (
       '<section class="surface overflow-hidden"><div class="summary-top">' +
-      '<p class="small muted semibold">Money available · ' + esc(accountName) + "</p>" +
+      '<p class="small muted semibold">' + (projected ? "Projected at end of month" : "Money available now") + " · " + esc(accountName) + "</p>" +
       '<p class="num big' + (closing < 0 ? " t-danger" : "") + '">' + esc(formatRM(closing)) + "</p>" +
-      '<p class="small muted" style="margin-top:4px">' + (closing < 0 ? "You are spending more than you have." : "Carried over plus this month, after bills, expenses and savings.") + "</p>" +
-      '<div class="carry-row"><span class="muted">Carried over from earlier months</span><span class="num semibold' + (state.opening < 0 ? " t-danger" : "") + '">' + esc(formatRM(state.opening)) + "</span></div>" +
-      '<div class="carry-row" style="margin-top:6px"><span class="muted">Left from this month alone</span><span class="num semibold' + (s.balance < 0 ? " t-danger" : "") + '">' + esc(formatRM(s.balance)) + "</span></div>" +
+      '<p class="small muted" style="margin-top:4px">' +
+      (closing < 0 ? "You are spending more than you have." : projected ? "Carried over plus everything planned for this month." : hasUpcoming ? "What you have today, before the bills and income still to come." : "Carried over plus this month, after bills, expenses and savings.") + "</p>" +
+      carry("Carried over from earlier months", state.opening) +
+      carry(projected ? "Planned for this month" : "This month so far", projected ? s.balance : sNow.balance, ' style="margin-top:6px"') +
+      (hasUpcoming ? carry("Still to come this month", sUp.balance, ' style="margin-top:6px"') + carry("Expected at end of month", endBalance, ' style="margin-top:6px"') : "") +
       '<div class="stack-bar"><div class="bg-bill" style="width:' + pct(s.bills) + '%"></div><div class="bg-expense" style="width:' + pct(s.expenses) + '%"></div><div class="bg-saving" style="width:' + pct(s.savings) + '%"></div></div>' +
       '<p class="tiny muted" style="margin-top:8px">' +
       (s.totalIncome > 0 ? Math.round(pct(out)) + "% of income used · saving " + s.savingsRate + "%" : "Add income to see how it's being used.") + "</p></div>" +
@@ -187,8 +220,26 @@
       rows.map((r) => '<div><span class="muted">' + r[0] + '</span><span class="num semibold ' + r[2] + '">' + r[3] + esc(formatRM(r[1])) + "</span></div>").join("") +
       '<div style="padding:12px 0"><span class="semibold">Total income</span><span class="num bold">' + esc(formatRM(s.totalIncome)) + "</span></div>" +
       (discount > 0 ? '<div><span class="muted">Saved from discounts</span><span class="num semibold t-passive">' + esc(formatRM(discount)) + "</span></div>" : "") +
+      (expected > 0 ? '<div><span class="muted">Expected passive income (not counted yet)</span><span class="num semibold" style="color:var(--muted-foreground)">' + esc(formatRM(expected)) + "</span></div>" : "") +
       '<div><span class="muted">Saved so far (all months)</span><span class="num semibold t-saving">' + esc(formatRM(savedSoFar)) + "</span></div>" +
       "</div></section>"
+    );
+  }
+
+  function pendingHtml() {
+    if (!state.pending.length) return "";
+    return (
+      '<div class="note-box warn"><p class="semibold">Confirm your passive income</p>' +
+      '<p style="margin-top:4px">These were only estimates, so they are not counted anywhere yet. Enter what you really received (0 if nothing came):</p>' +
+      '<ul style="margin-top:10px;display:grid;gap:8px">' +
+      state.pending
+        .map(
+          (e) =>
+            '<li class="row" style="justify-content:space-between;gap:12px"><span>' + esc(e.title) + " · " + esc(shortMonth(e.entry_date.slice(0, 7))) +
+            ' · est. ' + esc(formatRM(e.amount)) + '</span><button type="button" class="btn btn-soft btn-sm" data-act="confirm" data-id="' + esc(e.id) + '">Enter amount</button></li>',
+        )
+        .join("") +
+      "</ul></div>"
     );
   }
 
@@ -200,9 +251,10 @@
       return;
     }
     $("main").innerHTML =
+      pendingHtml() +
       '<div class="pair">' + sectionHtml("active_income", false) + sectionHtml("passive_income", false) + "</div>" +
       sectionHtml("bill", false) + sectionHtml("expense", false) + sectionHtml("saving", true) +
-      summaryHtml(summarize(state.current), acc.name);
+      summaryHtml(summarize(counted(state.current)), acc.name);
   }
 
   function renderHistory() {
@@ -299,6 +351,9 @@
     state.totals = totals.totals;
     state.totalsOpening = totals.opening;
     state.history = history.months;
+    state.pending = entries.pending_estimates || [];
+    state.expectedAll = totals.expected_passive || 0;
+    state.upcoming = totals.upcoming || [];
   }
 
   async function loadMonth() {
@@ -313,7 +368,7 @@
       // Entries first: opening a month is what brings the repeating items in.
       const entries = await api("/api/entries?" + q);
       const [totals, insight, history] = await Promise.all([
-        api("/api/entries/totals?period=" + encodeURIComponent(state.period)),
+        api("/api/entries/totals?period=" + encodeURIComponent(state.period) + "&today=" + todayStr()),
         api("/api/insights?" + q),
         api("/api/history?account=" + encodeURIComponent(acc.id)),
       ]);
@@ -337,7 +392,7 @@
       const q = "account=" + encodeURIComponent(acc.id) + "&period=" + encodeURIComponent(state.period);
       const [entries, totals, history] = await Promise.all([
         api("/api/entries?" + q),
-        api("/api/entries/totals?period=" + encodeURIComponent(state.period)),
+        api("/api/entries/totals?period=" + encodeURIComponent(state.period) + "&today=" + todayStr()),
         api("/api/history?account=" + encodeURIComponent(acc.id)),
       ]);
       if (token !== state.token) return;
@@ -391,7 +446,8 @@
     $("entry-title").placeholder = meta.titleHint;
     $("entry-amount").value = entry ? String(entry.amount) : "";
     $("entry-amount-label").textContent = kind === "bill" ? "Amount you pay now (RM)" : "Amount (RM)";
-    const range = periodRange(state.period);
+    const entryPeriod = entry ? entry.entry_date.slice(0, 7) : state.period;
+    const range = periodRange(entryPeriod);
     $("entry-date").min = range.start;
     $("entry-date").max = range.end;
     $("entry-date").value = entry ? entry.entry_date : defaultDate(state.period);
@@ -402,7 +458,11 @@
     // Passive income: show how much it moved before.
     const hint = $("passive-hint");
     hint.hidden = kind !== "passive_income";
-    if (kind === "passive_income") hint.innerHTML = passiveHintText(entry);
+    if (kind === "passive_income") {
+      hint.innerHTML =
+        (entry && entry.estimated ? "<b>This amount is an estimate and is not counted yet.</b> Enter what you really received (0 if nothing came) and save.<br>" : "") +
+        passiveHintText(entry);
+    }
 
     // Bill promo
     $("promo-block").hidden = kind !== "bill";
@@ -596,6 +656,10 @@
     if (act === "add") return openEntry(kind, null);
     if (act === "edit") {
       const entry = state.current.find((x) => x.id === id);
+      return entry && openEntry(entry.kind, entry);
+    }
+    if (act === "confirm") {
+      const entry = state.pending.find((x) => x.id === id);
       return entry && openEntry(entry.kind, entry);
     }
     if (act === "remove") {
