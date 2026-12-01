@@ -22,6 +22,13 @@ Plain HTML, CSS and JavaScript on Cloudflare Workers, with a D1 database. No bui
 | `hero-kelp.jpg`, `favicon.ico` | Images |
 | `useless_files/` | Old React / Supabase / Lovable project. Git-ignored. Safe to delete. |
 
+## Accounts, cash vs online, transfers
+
+* Every account has a type: **Physical cash**, **Bank account** or **E-wallet**. Bank and e-wallet count as "online".
+* The dashboard shows what you hold as cash, as online money, and in total.
+* **Transfers** move money between two of your accounts (ATM withdrawal, e-wallet top-up, cash deposit). They change both balances but are never counted as income or spending. They carry over like any other balance.
+* Deleting an account also deletes the transfers to or from it.
+
 ## How months work
 
 * **Carry-over:** money left at the end of a month is added to the next month ("Carried over from earlier months"). Overspending carries over as a negative.

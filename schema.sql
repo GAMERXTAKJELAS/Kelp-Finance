@@ -31,9 +31,24 @@ CREATE TABLE IF NOT EXISTS accounts (
   id         TEXT PRIMARY KEY,
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   name       TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 60),
+  type       TEXT NOT NULL DEFAULT 'bank',        -- 'cash' (physical cash), 'bank' or 'ewallet'
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS accounts_user_idx ON accounts(user_id);
+
+-- Moving money between two of the user's own accounts (ATM withdrawal, top-up, cash deposit...).
+-- It is not income or spending: it only changes the two balances.
+CREATE TABLE IF NOT EXISTS transfers (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  from_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  to_account_id   TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  amount_sen      INTEGER NOT NULL CHECK (amount_sen > 0),
+  transfer_date   TEXT NOT NULL,                  -- YYYY-MM-DD
+  note            TEXT CHECK (note IS NULL OR length(note) <= 500),
+  created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS transfers_user_date_idx ON transfers(user_id, transfer_date);
 
 -- Money is stored as whole sen (RM 12.50 = 1250) so sums never drift.
 --   series_id   groups the same repeating item across months (salary, rent, dividend...)
@@ -102,4 +117,9 @@ UPDATE entries SET series_id = id WHERE series_id IS NULL;
 CREATE INDEX IF NOT EXISTS entries_series_idx ON entries(series_id, entry_date);
 CREATE TABLE IF NOT EXISTS month_init (account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, period TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (account_id, period));
 CREATE TABLE IF NOT EXISTS user_ai (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, provider TEXT NOT NULL, model TEXT NOT NULL, key_enc TEXT NOT NULL, key_iv TEXT NOT NULL, key_hint TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+
+Added later (cash / bank / e-wallet types and transfers):
+ALTER TABLE accounts ADD COLUMN type TEXT NOT NULL DEFAULT 'bank';
+CREATE TABLE IF NOT EXISTS transfers (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, from_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, to_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, amount_sen INTEGER NOT NULL CHECK (amount_sen > 0), transfer_date TEXT NOT NULL, note TEXT CHECK (note IS NULL OR length(note) <= 500), created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE INDEX IF NOT EXISTS transfers_user_date_idx ON transfers(user_id, transfer_date);
 ------------------------------------------------------------------ */

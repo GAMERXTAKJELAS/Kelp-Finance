@@ -26,6 +26,7 @@ const KINDS = ["active_income", "passive_income", "bill", "expense", "saving"];
 const RECURRING_KINDS = ["active_income", "passive_income", "bill"]; // carried to the next month automatically
 const INCOME_KINDS = ["active_income", "passive_income"];
 const ID_RE = /^[0-9a-f-]{36}$/;
+const ACCOUNT_TYPES = ["cash", "bank", "ewallet"]; // cash = physical cash; bank + ewallet = online money
 const MAX_CARRY_GAP_MONTHS = 24;
 
 /* ------------------------------------------------------------------ */
@@ -112,6 +113,11 @@ async function route(request, env, url) {
       if (method === "PATCH") return updateEntry(request, env, user, vId(b));
       if (method === "DELETE") return deleteEntry(url, env, user, vId(b));
     }
+  }
+
+  if (a === "transfers") {
+    if (parts.length === 2 && method === "POST") return createTransfer(request, env, user);
+    if (parts.length === 3 && method === "DELETE") return deleteTransfer(env, user, vId(b));
   }
 
   if (a === "history" && parts.length === 2 && method === "GET") return historyEndpoint(url, env, user);
@@ -210,6 +216,10 @@ function vKind(v) {
 }
 function vPeriod(v) {
   if (!isValidPeriod(v)) throw bad();
+  return v;
+}
+function vType(v) {
+  if (!ACCOUNT_TYPES.includes(v)) throw bad();
   return v;
 }
 function vEmail(v) {
@@ -656,7 +666,7 @@ async function ownAccount(env, userId, accountId) {
 }
 
 async function listAccounts(env, user) {
-  const { results } = await env.DB.prepare("SELECT id, name, created_at FROM accounts WHERE user_id = ?1 ORDER BY created_at, rowid")
+  const { results } = await env.DB.prepare("SELECT id, name, type, created_at FROM accounts WHERE user_id = ?1 ORDER BY created_at, rowid")
     .bind(user.id)
     .all();
   return json({ accounts: results.map((a) => ({ ...a, created_at: isoTime(a.created_at) })) });
@@ -665,15 +675,19 @@ async function listAccounts(env, user) {
 async function createAccount(request, env, user) {
   const body = await readJson(request);
   const name = vText(body.name, 1, 60);
+  const type = body.type === undefined ? "bank" : vType(body.type);
   const id = crypto.randomUUID();
-  await env.DB.prepare("INSERT INTO accounts (id, user_id, name) VALUES (?1, ?2, ?3)").bind(id, user.id, name).run();
+  await env.DB.prepare("INSERT INTO accounts (id, user_id, name, type) VALUES (?1, ?2, ?3, ?4)").bind(id, user.id, name, type).run();
   return json({ id }, 201);
 }
 
 async function renameAccount(request, env, user, id) {
   const body = await readJson(request);
   const name = vText(body.name, 1, 60);
-  const res = await env.DB.prepare("UPDATE accounts SET name = ?1 WHERE id = ?2 AND user_id = ?3").bind(name, id, user.id).run();
+  const type = body.type === undefined ? null : vType(body.type);
+  const res = await env.DB.prepare("UPDATE accounts SET name = ?1, type = COALESCE(?2, type) WHERE id = ?3 AND user_id = ?4")
+    .bind(name, type, id, user.id)
+    .run();
   if (!res.meta.changes) throw new ApiError("not_found", 404);
   return json({ ok: true });
 }
@@ -685,6 +699,7 @@ async function deleteAccount(env, user, id) {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM ai_insights WHERE account_id = ?1 AND user_id = ?2").bind(id, user.id),
     env.DB.prepare("DELETE FROM entries WHERE account_id = ?1 AND user_id = ?2").bind(id, user.id),
+    env.DB.prepare("DELETE FROM transfers WHERE user_id = ?1 AND (from_account_id = ?2 OR to_account_id = ?2)").bind(user.id, id),
     env.DB.prepare("DELETE FROM month_init WHERE account_id = ?1").bind(id),
     env.DB.prepare("DELETE FROM accounts WHERE id = ?1 AND user_id = ?2").bind(id, user.id),
   ]);
@@ -859,7 +874,19 @@ async function openingFor(env, userId, accountId, start) {
     binds.push(accountId);
   }
   const row = await env.DB.prepare(sql).bind(...binds).first();
-  return { opening: (row ? row.bal : 0) / 100, saved_before: (row ? row.saved : 0) / 100 };
+
+  // Money moved in or out of this account before the month (transfers are not income or spending).
+  let moved = 0;
+  if (accountId) {
+    const t = await env.DB.prepare(
+      "SELECT COALESCE(SUM(CASE WHEN to_account_id = ?2 THEN amount_sen ELSE 0 END), 0) - COALESCE(SUM(CASE WHEN from_account_id = ?2 THEN amount_sen ELSE 0 END), 0) AS net " +
+        "FROM transfers WHERE user_id = ?1 AND transfer_date < ?3 AND (to_account_id = ?2 OR from_account_id = ?2)",
+    )
+      .bind(userId, accountId, start)
+      .first();
+    moved = t ? t.net : 0;
+  }
+  return { opening: ((row ? row.bal : 0) + moved) / 100, saved_before: (row ? row.saved : 0) / 100 };
 }
 
 /** One row per month with entries, with the running balance carried forward. */
@@ -874,23 +901,43 @@ async function monthlyHistory(env, userId, accountId) {
   )
     .bind(userId, accountId)
     .all();
+  const { results: moves } = await env.DB.prepare(
+    "SELECT substr(transfer_date, 1, 7) AS period, " +
+      "SUM(CASE WHEN to_account_id = ?2 THEN amount_sen ELSE 0 END) AS tin, " +
+      "SUM(CASE WHEN from_account_id = ?2 THEN amount_sen ELSE 0 END) AS tout " +
+      "FROM transfers WHERE user_id = ?1 AND (to_account_id = ?2 OR from_account_id = ?2) GROUP BY period",
+  )
+    .bind(userId, accountId)
+    .all();
+
+  const byPeriod = new Map();
+  for (const r of results) byPeriod.set(r.period, { period: r.period, income: r.income, bills: r.bills, expenses: r.expenses, savings: r.savings, moved: 0 });
+  for (const m of moves) {
+    const row = byPeriod.get(m.period) || { period: m.period, income: 0, bills: 0, expenses: 0, savings: 0, moved: 0 };
+    row.moved = m.tin - m.tout;
+    byPeriod.set(m.period, row);
+  }
+
   let running = 0;
   let savedTotal = 0;
-  return results.map((r) => {
-    const balance = r.income - r.bills - r.expenses - r.savings;
-    running += balance;
-    savedTotal += r.savings;
-    return {
-      period: r.period,
-      income: r.income / 100,
-      bills: r.bills / 100,
-      expenses: r.expenses / 100,
-      savings: r.savings / 100,
-      balance: balance / 100,
-      closing: running / 100,
-      saved_total: savedTotal / 100,
-    };
-  });
+  return [...byPeriod.values()]
+    .sort((x, y) => (x.period < y.period ? -1 : 1))
+    .map((r) => {
+      const balance = r.income - r.bills - r.expenses - r.savings; // the month's own income minus spending, without transfers
+      running += balance + r.moved;
+      savedTotal += r.savings;
+      return {
+        period: r.period,
+        income: r.income / 100,
+        bills: r.bills / 100,
+        expenses: r.expenses / 100,
+        savings: r.savings / 100,
+        balance: balance / 100,
+        transfers: r.moved / 100,
+        closing: running / 100,
+        saved_total: savedTotal / 100,
+      };
+    });
 }
 
 async function historyEndpoint(url, env, user) {
@@ -947,7 +994,28 @@ async function listEntries(url, env, user) {
     .bind(user.id, accountId, start, periodRange(shiftPeriod(period, -6)).start)
     .all();
 
-  return json({ current, previous, opening, saved_before, passive_history: passiveHistory, pending_estimates: pend.map(toEntry) });
+  // Transfers in or out of this account during the month.
+  const { results: tr } = await env.DB.prepare(
+    "SELECT t.id, t.from_account_id, t.to_account_id, t.amount_sen, t.transfer_date, t.note, fa.name AS from_name, ta.name AS to_name " +
+      "FROM transfers t JOIN accounts fa ON fa.id = t.from_account_id JOIN accounts ta ON ta.id = t.to_account_id " +
+      "WHERE t.user_id = ?1 AND (t.from_account_id = ?2 OR t.to_account_id = ?2) AND t.transfer_date >= ?3 AND t.transfer_date <= ?4 " +
+      "ORDER BY t.transfer_date DESC, t.rowid DESC",
+  )
+    .bind(user.id, accountId, start, end)
+    .all();
+  const transfers = tr.map((t) => ({
+    id: t.id,
+    from_account_id: t.from_account_id,
+    to_account_id: t.to_account_id,
+    from_name: t.from_name,
+    to_name: t.to_name,
+    amount: t.amount_sen / 100,
+    transfer_date: t.transfer_date,
+    note: t.note,
+    direction: t.to_account_id === accountId ? "in" : "out",
+  }));
+
+  return json({ current, previous, opening, saved_before, passive_history: passiveHistory, pending_estimates: pend.map(toEntry), transfers });
 }
 
 /** Totals per kind across all of the user's accounts, summed by the database. */
@@ -957,7 +1025,7 @@ async function entryTotals(url, env, user) {
   const today = todayParam ? vDate(todayParam) : null; // the browser's date, so "today" matches the user's clock
   const { start, end } = periodRange(period);
 
-  const { results: accs } = await env.DB.prepare("SELECT id FROM accounts WHERE user_id = ?1").bind(user.id).all();
+  const { results: accs } = await env.DB.prepare("SELECT id, name, type FROM accounts WHERE user_id = ?1 ORDER BY created_at, rowid").bind(user.id).all();
   for (const a of accs) await ensureMonths(env, user.id, a.id, period);
 
   const settledEnd = today ? (today < end ? today : end) : end;
@@ -979,10 +1047,39 @@ async function entryTotals(url, env, user) {
     .bind(user.id, start, end)
     .first();
   const { opening } = await openingFor(env, user.id, null, start);
+
+  // What each account holds (cash, bank, e-wallet): everything dated up to today, or to month end for other months.
+  const cut = today && today >= start ? (today < end ? today : end) : end;
+  const { results: eb } = await env.DB.prepare(
+    "SELECT account_id, SUM(CASE WHEN kind IN ('active_income','passive_income') THEN amount_sen ELSE -amount_sen END) AS bal " +
+      "FROM entries WHERE user_id = ?1 AND estimated = 0 AND entry_date <= ?2 GROUP BY account_id",
+  )
+    .bind(user.id, cut)
+    .all();
+  const { results: tin } = await env.DB.prepare(
+    "SELECT to_account_id AS id, SUM(amount_sen) AS s FROM transfers WHERE user_id = ?1 AND transfer_date <= ?2 GROUP BY to_account_id",
+  )
+    .bind(user.id, cut)
+    .all();
+  const { results: tout } = await env.DB.prepare(
+    "SELECT from_account_id AS id, SUM(amount_sen) AS s FROM transfers WHERE user_id = ?1 AND transfer_date <= ?2 GROUP BY from_account_id",
+  )
+    .bind(user.id, cut)
+    .all();
+  const balOf = new Map(eb.map((r) => [r.account_id, r.bal]));
+  const inOf = new Map(tin.map((r) => [r.id, r.s]));
+  const outOf = new Map(tout.map((r) => [r.id, r.s]));
+  const wallets = accs.map((a) => ({
+    id: a.id,
+    name: a.name,
+    type: a.type || "bank",
+    balance: ((balOf.get(a.id) || 0) + (inOf.get(a.id) || 0) - (outOf.get(a.id) || 0)) / 100,
+  }));
   return json({
     totals: results.map((r) => ({ kind: r.kind, amount: r.total / 100 })),
     upcoming: later.map((r) => ({ kind: r.kind, amount: r.total / 100 })),
     opening,
+    wallets,
     expected_passive: (exp ? exp.total : 0) / 100,
   });
 }
@@ -1102,6 +1199,34 @@ async function copyEntries(request, env, user) {
     }),
   );
   return json({ copied: results.length }, 201);
+}
+
+/** Moves money between two of the user's own accounts (ATM withdrawal, top-up, cash deposit...). */
+async function createTransfer(request, env, user) {
+  const body = await readJson(request);
+  const from = vId(body.from_account_id);
+  const to = vId(body.to_account_id);
+  if (from === to) throw bad();
+  const sen = vSen(body.amount);
+  if (sen <= 0) throw bad();
+  const date = vDate(body.transfer_date);
+  const note = vNote(body.note);
+  await ownAccount(env, user.id, from);
+  await ownAccount(env, user.id, to);
+
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO transfers (id, user_id, from_account_id, to_account_id, amount_sen, transfer_date, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+  )
+    .bind(id, user.id, from, to, sen, date, note)
+    .run();
+  return json({ id }, 201);
+}
+
+async function deleteTransfer(env, user, id) {
+  const res = await env.DB.prepare("DELETE FROM transfers WHERE id = ?1 AND user_id = ?2").bind(id, user.id).run();
+  if (!res.meta.changes) throw new ApiError("not_found", 404);
+  return json({ ok: true });
 }
 
 /* ------------------------------------------------------------------ */

@@ -248,6 +248,18 @@ label { font-size: 0.875rem; font-weight: 600; }
 .coach-empty { margin-top: 20px; padding: 20px; border-radius: 16px; text-align: center; background-image: var(--gradient-hero); }
 .coach-empty .btn { margin-top: 16px; }
 
+/* wallets (cash vs online), account tags, transfers */
+.wallets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.wallet { display: flex; flex-direction: column; padding: 10px 14px; border-radius: 16px; background: var(--card); border: 1px solid var(--border); box-shadow: var(--shadow-soft); min-width: 9rem; }
+.wallet .k { font-size: 0.75rem; font-weight: 600; color: var(--muted-foreground); }
+.wallet .v { font-family: var(--font-display); font-size: 1.125rem; font-weight: 700; }
+.wallet.total { background: var(--primary-soft); border-color: transparent; }
+.tag { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; font-size: 0.6875rem; font-weight: 600; background: var(--primary-soft); color: var(--primary); vertical-align: middle; }
+.acc-pill.active .tag { background: oklch(1 0 0 / 0.18); color: inherit; }
+.acc-pill .bal { margin-left: 6px; font-size: 0.75rem; font-weight: 500; opacity: 0.75; }
+.t-in { color: var(--passive); }
+.t-out { color: var(--expense); }
+
 /* chips, discounts, history */
 .chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 0.6875rem; font-weight: 600; vertical-align: middle; }
 .chip svg { width: 11px; height: 11px; }

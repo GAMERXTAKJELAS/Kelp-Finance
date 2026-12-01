@@ -42,6 +42,7 @@
     </div>
 
     <div class="accounts" id="accounts"></div>
+    <div class="wallets" id="wallets"></div>
 
     <div class="cols" id="content" hidden>
       <div>
@@ -136,7 +137,15 @@
     <form class="form" id="account-form" method="dialog" novalidate>
       <div class="field">
         <label for="account-name">Name</label>
-        <input class="input" id="account-name" maxlength="60" placeholder="e.g. Maybank, Touch 'n Go, Side hustle" />
+        <input class="input" id="account-name" maxlength="60" placeholder="e.g. Maybank, Touch 'n Go, Wallet" />
+      </div>
+      <div class="field">
+        <label for="account-type">Type</label>
+        <select class="input" id="account-type">
+          <option value="bank">Bank account (online)</option>
+          <option value="ewallet">E-wallet (online)</option>
+          <option value="cash">Physical cash</option>
+        </select>
       </div>
       <div class="dialog-actions">
         <button class="btn btn-ghost" type="button" data-close>Cancel</button>
@@ -148,11 +157,47 @@
   <!-- Confirm delete account -->
   <dialog id="delete-dialog" class="narrow">
     <h2 id="delete-title"></h2>
-    <p class="desc">All income, bills, expenses, savings and AI summaries in this account will be removed for good.</p>
+    <p class="desc">All income, bills, expenses, savings and AI summaries in this account will be removed for good, and so will any transfers to or from it.</p>
     <div class="dialog-actions" style="margin-top:20px">
       <button class="btn btn-ghost" type="button" data-close>Keep it</button>
       <button class="btn btn-hero" type="button" id="delete-confirm">Delete</button>
     </div>
+  </dialog>
+
+  <!-- Transfer between accounts -->
+  <dialog id="transfer-dialog">
+    <h2>Transfer money</h2>
+    <p class="desc">Move money between your own accounts, like an ATM withdrawal, a top-up or a cash deposit. It is not income or spending.</p>
+    <form class="form" id="transfer-form" method="dialog" novalidate>
+      <div class="grid2">
+        <div class="field">
+          <label for="transfer-from">From</label>
+          <select class="input" id="transfer-from"></select>
+        </div>
+        <div class="field">
+          <label for="transfer-to">To</label>
+          <select class="input" id="transfer-to"></select>
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <label for="transfer-amount">Amount (RM)</label>
+          <input class="input num" id="transfer-amount" type="number" inputmode="decimal" step="0.01" min="0.01" placeholder="0.00" />
+        </div>
+        <div class="field">
+          <label for="transfer-date">Date</label>
+          <input class="input" id="transfer-date" type="date" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="transfer-note">Note <span class="muted" style="font-weight:400">(optional)</span></label>
+        <input class="input" id="transfer-note" maxlength="500" placeholder="e.g. ATM withdrawal" />
+      </div>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" type="button" data-close>Cancel</button>
+        <button class="btn btn-hero" type="submit" id="transfer-save">Transfer</button>
+      </div>
+    </form>
   </dialog>
 
   <script src="/common.js"></script>

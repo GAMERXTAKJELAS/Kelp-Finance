@@ -2,7 +2,7 @@
 (function () {
   "use strict";
 
-  const { esc, api, toast, KINDS, summarize, formatRM, toPeriod, periodRange, shiftPeriod, periodLabel, isValidPeriod, ICONS } = Kelp;
+  const { esc, api, toast, KINDS, ACCOUNT_TYPES, summarize, formatRM, toPeriod, periodRange, shiftPeriod, periodLabel, isValidPeriod, ICONS } = Kelp;
   const $ = (id) => document.getElementById(id);
 
   const state = {
@@ -29,6 +29,8 @@
     removeTarget: null,
     pending: [],
     upcoming: [],
+    transfers: [],
+    wallets: [],
     expectedAll: 0,
   };
 
@@ -53,6 +55,10 @@
     return toPeriod(d) + "-" + String(d.getDate()).padStart(2, "0");
   };
   const isProjected = () => state.period > toPeriod(new Date());
+  const roundMoney = (n) => Math.round(n * 100) / 100;
+  // Transfers move money between your own accounts: they change balances but are not income or spending.
+  const transferNet = (list) => roundMoney(list.reduce((a, t) => a + (t.direction === "in" ? t.amount : -t.amount), 0));
+  const typeInfo = (type) => ACCOUNT_TYPES[type] || ACCOUNT_TYPES.bank;
 
   /* ---------- URL <-> state ---------- */
   function readUrl() {
@@ -77,7 +83,7 @@
       if (!inside) dialog.close();
     });
   }
-  ["entry-dialog", "account-dialog", "delete-dialog", "remove-dialog"].forEach((id) => wireDialog($(id)));
+  ["entry-dialog", "account-dialog", "delete-dialog", "remove-dialog", "transfer-dialog"].forEach((id) => wireDialog($(id)));
 
   /* ---------- rendering ---------- */
   function renderHeader() {
@@ -98,6 +104,27 @@
       (state.expectedAll > 0 ? " · " + esc(formatRM(state.expectedAll)) + " expected (not counted yet)" : "");
   }
 
+  function walletBal(id) {
+    const w = state.wallets.find((x) => x.id === id);
+    return w ? '<span class="bal num">' + esc(formatRM(w.balance)) + "</span>" : "";
+  }
+
+  function renderWallets() {
+    const w = state.wallets;
+    if (!w.length) {
+      $("wallets").innerHTML = "";
+      return;
+    }
+    const sum = (pred) => roundMoney(w.filter(pred).reduce((a, x) => a + x.balance, 0));
+    const cash = sum((x) => x.type === "cash");
+    const online = sum((x) => typeInfo(x.type).online);
+    const when = isProjected() ? "projected" : state.period === toPeriod(new Date()) ? "now" : "at month end";
+    const box = (k, v, cls) =>
+      '<div class="wallet' + (cls || "") + '"><span class="k">' + k + '</span><span class="v num' + (v < 0 ? " t-danger" : "") + '">' + esc(formatRM(v)) + "</span></div>";
+    $("wallets").innerHTML =
+      box("Physical cash " + when, cash) + box("Online (bank + e-wallet) " + when, online) + box("Total " + when, roundMoney(cash + online), " total");
+  }
+
   function renderAccounts() {
     const html = state.accounts
       .map((a) => {
@@ -105,19 +132,22 @@
         const menu =
           state.menuFor === a.id
             ? '<div class="menu" role="menu">' +
-              '<button type="button" data-act="rename" data-id="' + esc(a.id) + '">' + ICONS.pencil + " Rename</button>" +
+              '<button type="button" data-act="rename" data-id="' + esc(a.id) + '">' + ICONS.pencil + " Edit name or type</button>" +
               '<button type="button" class="danger" data-act="delete" data-id="' + esc(a.id) + '"' + (state.accounts.length <= 1 ? " disabled" : "") + ">" + ICONS.trash + " Delete</button>" +
               "</div>"
             : "";
         return (
           '<div class="menu-wrap"><div class="acc-pill' + (isActive ? " active" : "") + '">' +
-          '<button type="button" class="name" data-act="select" data-id="' + esc(a.id) + '">' + esc(a.name) + "</button>" +
+          '<button type="button" class="name" data-act="select" data-id="' + esc(a.id) + '">' + esc(a.name) + '<span class="tag">' + esc(typeInfo(a.type).tag) + "</span>" + walletBal(a.id) + "</button>" +
           '<button type="button" class="more" data-act="menu" data-id="' + esc(a.id) + '" aria-label="Options for ' + esc(a.name) + '">' + ICONS.more + "</button>" +
           "</div>" + menu + "</div>"
         );
       })
       .join("");
-    $("accounts").innerHTML = html + '<button type="button" class="btn btn-outline btn-sm" style="height:36px" data-act="new">' + ICONS.plus + " New account</button>";
+    $("accounts").innerHTML =
+      html +
+      '<button type="button" class="btn btn-outline btn-sm" style="height:36px" data-act="new">' + ICONS.plus + " New account</button>" +
+      (state.accounts.length > 1 ? '<button type="button" class="btn btn-soft btn-sm" style="height:36px" data-act="transfer">' + ICONS.swap + " Transfer</button>" : "");
   }
 
   function chipsFor(e) {
@@ -186,9 +216,12 @@
     const roundTo = (n) => Math.round(n * 100) / 100;
     const sNow = summarize(counted(state.current).filter((e) => e.entry_date <= todayStr()));
     const sUp = summarize(counted(state.current).filter((e) => e.entry_date > todayStr()));
-    const hasUpcoming = !projected && counted(state.current).some((e) => e.entry_date > todayStr());
-    const endBalance = roundTo(state.opening + s.balance);
-    const closing = projected ? endBalance : roundTo(state.opening + sNow.balance);
+    const tNow = transferNet(state.transfers.filter((t) => t.transfer_date <= todayStr()));
+    const tUp = transferNet(state.transfers.filter((t) => t.transfer_date > todayStr()));
+    const tAll = roundTo(tNow + tUp);
+    const hasUpcoming = !projected && (counted(state.current).some((e) => e.entry_date > todayStr()) || state.transfers.some((t) => t.transfer_date > todayStr()));
+    const endBalance = roundTo(state.opening + s.balance + tAll);
+    const closing = projected ? endBalance : roundTo(state.opening + sNow.balance + tNow);
     const carry = (label, value, extra) =>
       '<div class="carry-row"' + (extra || "") + '><span class="muted">' + label + '</span><span class="num semibold' + (value < 0 ? " t-danger" : "") + '">' + esc(formatRM(value)) + "</span></div>";
     const pct = (v) => (s.totalIncome > 0 ? Math.min(100, (v / s.totalIncome) * 100) : 0);
@@ -212,7 +245,8 @@
       (closing < 0 ? "You are spending more than you have." : projected ? "Carried over plus everything planned for this month." : hasUpcoming ? "What you have today, before the bills and income still to come." : "Carried over plus this month, after bills, expenses and savings.") + "</p>" +
       carry("Carried over from earlier months", state.opening) +
       carry(projected ? "Planned for this month" : "This month so far", projected ? s.balance : sNow.balance, ' style="margin-top:6px"') +
-      (hasUpcoming ? carry("Still to come this month", sUp.balance, ' style="margin-top:6px"') + carry("Expected at end of month", endBalance, ' style="margin-top:6px"') : "") +
+      (state.transfers.length ? carry("Transfers in minus out", projected ? tAll : tNow, ' style="margin-top:6px"') : "") +
+      (hasUpcoming ? carry("Still to come this month", roundTo(sUp.balance + tUp), ' style="margin-top:6px"') + carry("Expected at end of month", endBalance, ' style="margin-top:6px"') : "") +
       '<div class="stack-bar"><div class="bg-bill" style="width:' + pct(s.bills) + '%"></div><div class="bg-expense" style="width:' + pct(s.expenses) + '%"></div><div class="bg-saving" style="width:' + pct(s.savings) + '%"></div></div>' +
       '<p class="tiny muted" style="margin-top:8px">' +
       (s.totalIncome > 0 ? Math.round(pct(out)) + "% of income used · saving " + s.savingsRate + "%" : "Add income to see how it's being used.") + "</p></div>" +
@@ -223,6 +257,42 @@
       (expected > 0 ? '<div><span class="muted">Expected passive income (not counted yet)</span><span class="num semibold" style="color:var(--muted-foreground)">' + esc(formatRM(expected)) + "</span></div>" : "") +
       '<div><span class="muted">Saved so far (all months)</span><span class="num semibold t-saving">' + esc(formatRM(savedSoFar)) + "</span></div>" +
       "</div></section>"
+    );
+  }
+
+  function transfersHtml() {
+    const acc = active();
+    const list = state.transfers;
+    let body;
+    if (list.length) {
+      body =
+        '<ul class="entries">' +
+        list
+          .map((t) => {
+            const incoming = t.direction === "in";
+            const date = new Date(t.transfer_date + "T00:00:00").toLocaleDateString("en-MY", { day: "numeric", month: "short" });
+            return (
+              '<li><div class="main"><p class="title truncate">' + esc(t.from_name) + " \u2192 " + esc(t.to_name) + "</p>" +
+              '<p class="tiny muted truncate">' + esc(date) + (t.note ? " \u00b7 " + esc(t.note) : "") + "</p></div>" +
+              '<span class="amt"><span class="num small semibold ' + (incoming ? "t-in" : "t-out") + '">' + (incoming ? "+ " : "\u2212 ") + esc(formatRM(t.amount)) + "</span></span>" +
+              '<button type="button" class="del" data-act="remove-transfer" data-id="' + esc(t.id) + '" aria-label="Delete transfer">' + ICONS.trash + "</button></li>"
+            );
+          })
+          .join("") +
+        "</ul>";
+    } else {
+      body =
+        '<div class="hint soft-saving"><p>' +
+        (state.accounts.length < 2
+          ? "Add a second account (for example Physical cash) to start moving money between your accounts."
+          : "Withdrew cash or topped up an e-wallet? Record it here. It will not count as income or spending.") +
+        "</p></div>";
+    }
+    return (
+      '<section class="surface section"><header class="section-head"><div><div class="row"><span class="dot" style="background:var(--primary)"></span><h2>Transfers</h2></div>' +
+      '<p class="tiny muted" style="margin-top:4px">In and out of ' + esc(acc.name) + "</p></div>" +
+      '<button type="button" class="btn btn-soft btn-sm" data-act="transfer"' + (state.accounts.length < 2 ? " disabled" : "") + ">" + ICONS.swap + " Transfer</button></header>" +
+      body + "</section>"
     );
   }
 
@@ -254,6 +324,7 @@
       pendingHtml() +
       '<div class="pair">' + sectionHtml("active_income", false) + sectionHtml("passive_income", false) + "</div>" +
       sectionHtml("bill", false) + sectionHtml("expense", false) + sectionHtml("saving", true) +
+      transfersHtml() +
       summaryHtml(summarize(counted(state.current)), acc.name);
   }
 
@@ -265,13 +336,13 @@
       return;
     }
     $("history").innerHTML =
-      '<table class="hist"><thead><tr><th>Month</th><th>Income</th><th>Bills + expenses</th><th>Saved</th><th>Left</th><th>Balance carried</th></tr></thead><tbody>' +
+      '<table class="hist"><thead><tr><th>Month</th><th>Income</th><th>Bills + expenses</th><th>Saved</th><th>Left</th><th>Transfers</th><th>Balance carried</th></tr></thead><tbody>' +
       months
         .map(
           (m) =>
             "<tr><td>" + esc(shortMonth(m.period)) + '</td><td class="num">' + esc(formatRM(m.income)) + '</td><td class="num">' + esc(formatRM(m.bills + m.expenses)) +
             '</td><td class="num">' + esc(formatRM(m.savings)) + '</td><td class="num' + (m.balance < 0 ? " t-danger" : "") + '">' + esc(formatRM(m.balance)) +
-            '</td><td class="num semibold' + (m.closing < 0 ? " t-danger" : "") + '">' + esc(formatRM(m.closing)) + "</td></tr>",
+            '</td><td class="num">' + esc(formatRM(m.transfers || 0)) + '</td><td class="num semibold' + (m.closing < 0 ? " t-danger" : "") + '">' + esc(formatRM(m.closing)) + "</td></tr>",
         )
         .join("") +
       "</tbody></table>";
@@ -336,6 +407,7 @@
   function renderAll() {
     renderHeader();
     renderAccounts();
+    renderWallets();
     renderMain();
     renderHistory();
     renderCoach();
@@ -354,6 +426,8 @@
     state.pending = entries.pending_estimates || [];
     state.expectedAll = totals.expected_passive || 0;
     state.upcoming = totals.upcoming || [];
+    state.transfers = entries.transfers || [];
+    state.wallets = totals.wallets || [];
   }
 
   async function loadMonth() {
@@ -555,8 +629,9 @@
   /* ---------- account dialogs ---------- */
   function openAccountDialog(target) {
     state.renameTarget = target || null;
-    $("account-dialog-title").textContent = target ? "Rename account" : "New account";
+    $("account-dialog-title").textContent = target ? "Edit account" : "New account";
     $("account-name").value = target ? target.name : "";
+    $("account-type").value = target ? target.type || "bank" : "bank";
     $("account-dialog").showModal();
     $("account-name").focus();
   }
@@ -569,10 +644,11 @@
     btn.disabled = true;
     try {
       let selectId = null;
+      const type = $("account-type").value;
       if (state.renameTarget) {
-        await api("/api/accounts/" + state.renameTarget.id, { method: "PATCH", body: { name } });
+        await api("/api/accounts/" + state.renameTarget.id, { method: "PATCH", body: { name, type } });
       } else {
-        selectId = (await api("/api/accounts", { method: "POST", body: { name } })).id;
+        selectId = (await api("/api/accounts", { method: "POST", body: { name, type } })).id;
       }
       $("account-dialog").close();
       await loadAccounts();
@@ -598,6 +674,61 @@
       await loadAccounts();
       if (wasActive) selectAccount(state.accountId);
       else renderAll();
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  /* ---------- transfers ---------- */
+  function openTransfer() {
+    if (state.accounts.length < 2) return toast("Create a second account first", "error");
+    const opts = state.accounts.map((a) => '<option value="' + esc(a.id) + '">' + esc(a.name) + " (" + esc(typeInfo(a.type).tag) + ")</option>").join("");
+    $("transfer-from").innerHTML = opts;
+    $("transfer-to").innerHTML = opts;
+    $("transfer-from").value = state.accountId;
+    const other = state.accounts.find((a) => a.id !== state.accountId);
+    $("transfer-to").value = other.id;
+    $("transfer-amount").value = "";
+    const range = periodRange(state.period);
+    $("transfer-date").min = range.start;
+    $("transfer-date").max = range.end;
+    $("transfer-date").value = defaultDate(state.period);
+    $("transfer-note").value = "";
+    $("transfer-dialog").showModal();
+    $("transfer-amount").focus();
+  }
+
+  // Keep "from" and "to" different.
+  function keepDifferent(changed, other) {
+    if ($(changed).value !== $(other).value) return;
+    const next = state.accounts.find((a) => a.id !== $(changed).value);
+    if (next) $(other).value = next.id;
+  }
+  $("transfer-from").addEventListener("change", () => keepDifferent("transfer-from", "transfer-to"));
+  $("transfer-to").addEventListener("change", () => keepDifferent("transfer-to", "transfer-from"));
+
+  $("transfer-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const from = $("transfer-from").value;
+    const to = $("transfer-to").value;
+    const amount = Number($("transfer-amount").value);
+    const date = $("transfer-date").value;
+    if (from === to) return toast("Pick two different accounts", "error");
+    if ($("transfer-amount").value === "" || !Number.isFinite(amount) || amount <= 0) return toast("Enter an amount above zero", "error");
+    if (!date) return toast("Pick a date", "error");
+
+    const btn = $("transfer-save");
+    btn.disabled = true;
+    try {
+      await api("/api/transfers", {
+        method: "POST",
+        body: { from_account_id: from, to_account_id: to, amount: Math.round(amount * 100) / 100, transfer_date: date, note: $("transfer-note").value.trim() || null },
+      });
+      $("transfer-dialog").close();
+      toast("Transfer saved");
+      await refreshEntries();
     } catch (err) {
       toast(err.message, "error");
     } finally {
@@ -652,6 +783,19 @@
       if (!state.deleteTarget) return;
       $("delete-title").textContent = 'Delete "' + state.deleteTarget.name + '"?';
       return $("delete-dialog").showModal();
+    }
+    if (act === "transfer") return openTransfer();
+    if (act === "remove-transfer") {
+      el.disabled = true;
+      try {
+        await api("/api/transfers/" + id, { method: "DELETE" });
+        toast("Transfer removed");
+        await refreshEntries();
+      } catch (err) {
+        toast(err.message, "error");
+        el.disabled = false;
+      }
+      return;
     }
     if (act === "add") return openEntry(kind, null);
     if (act === "edit") {

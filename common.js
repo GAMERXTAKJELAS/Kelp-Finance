@@ -140,7 +140,15 @@
     repeat: svg('<path d="m17 2 4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3"/>'),
     user: svg('<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>'),
     history: svg('<path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l4 2"/>'),
+    swap: svg('<path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>'),
   };
 
-  window.Kelp = { esc, api, toast, KINDS, summarize, formatRM, toPeriod, periodRange, shiftPeriod, periodLabel, isValidPeriod, ICONS };
+  /* Account types: cash is physical money; bank and e-wallet are online money. */
+  const ACCOUNT_TYPES = {
+    cash: { label: "Physical cash", tag: "Cash", online: false },
+    bank: { label: "Bank account", tag: "Bank", online: true },
+    ewallet: { label: "E-wallet", tag: "E-wallet", online: true },
+  };
+
+  window.Kelp = { esc, api, toast, KINDS, ACCOUNT_TYPES, summarize, formatRM, toPeriod, periodRange, shiftPeriod, periodLabel, isValidPeriod, ICONS };
 })();
