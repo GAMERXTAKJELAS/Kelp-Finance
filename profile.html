@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Profile — Kelp Finance</title>
+  <meta name="robots" content="noindex" />
+  <meta name="theme-color" content="#4fb3b0" />
+  <link rel="icon" href="/favicon.ico" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/index.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="container">
+      <a href="/dashboard" class="logo">
+        <span class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 21c0-6-4-8-4-12a4 4 0 0 1 4-4"/><path d="M12 21c0-5 4-7 4-11"/><circle cx="17" cy="5" r="1.2" fill="currentColor" stroke="none"/></svg></span>
+        <span class="logo-text">Kelp Finance</span>
+      </a>
+      <a class="btn btn-ghost btn-sm" href="/dashboard">← Back to dashboard</a>
+    </div>
+  </header>
+
+  <main class="container page page-narrow">
+    <h1 style="font-size:1.875rem">Profile</h1>
+
+    <section class="surface profile-card">
+      <h2>You</h2>
+      <form class="form" id="name-form" style="margin-top:16px" novalidate>
+        <div class="field">
+          <label for="email">Email</label>
+          <input class="input" id="email" type="email" disabled />
+        </div>
+        <div class="field">
+          <label for="display-name">Display name</label>
+          <input class="input" id="display-name" maxlength="50" />
+        </div>
+        <div><button class="btn btn-hero" type="submit" id="name-save">Save name</button></div>
+      </form>
+    </section>
+
+    <section class="surface profile-card">
+      <h2>AI money coach</h2>
+      <p class="small muted" style="margin-top:6px" id="ai-status">Loading…</p>
+
+      <div class="note-box warn" id="ai-warning" style="margin-top:16px" hidden></div>
+
+      <form class="form" id="ai-form" style="margin-top:16px" novalidate>
+        <div class="field">
+          <label for="provider">AI provider</label>
+          <select class="input" id="provider">
+            <option value="gemini">Google Gemini</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic (Claude)</option>
+            <option value="groq">Groq</option>
+            <option value="openrouter">OpenRouter</option>
+          </select>
+          <p class="tiny muted"><a class="link-btn" id="key-link" href="#" target="_blank" rel="noopener noreferrer">Where do I get a key?</a></p>
+        </div>
+        <div class="field">
+          <label for="model">Model name</label>
+          <input class="input" id="model" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Copy it from your provider's model list" />
+        </div>
+        <div class="field">
+          <label for="api-key">API key</label>
+          <input class="input" id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key" />
+          <p class="tiny muted" id="key-hint">Your key is encrypted before it is stored and is never shown again.</p>
+        </div>
+        <div class="row-wrap">
+          <button class="btn btn-hero" type="submit" id="ai-save">Save AI settings</button>
+          <button class="btn btn-outline" type="button" id="ai-remove" hidden>Remove my key</button>
+        </div>
+      </form>
+
+      <p class="tiny muted" style="margin-top:16px">When you use your own key, the month's entries and your earlier summaries are sent to the provider you chose, and you pay them directly (or use their free plan, if they have one). The built-in AI is used when no key is saved.</p>
+    </section>
+  </main>
+
+  <script src="/common.js"></script>
+  <script src="/profile.js"></script>
+</body>
+</html>

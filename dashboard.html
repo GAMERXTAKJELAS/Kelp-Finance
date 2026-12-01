@@ -20,8 +20,8 @@
         <span class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 21c0-6-4-8-4-12a4 4 0 0 1 4-4"/><path d="M12 21c0-5 4-7 4-11"/><circle cx="17" cy="5" r="1.2" fill="currentColor" stroke="none"/></svg></span>
         <span class="logo-text">Kelp Finance</span>
       </a>
-      <div class="row" style="gap:12px">
-        <span class="small muted" id="greeting"></span>
+      <div class="row" style="gap:4px">
+        <a class="btn btn-ghost btn-sm" href="/profile" id="profile-link"></a>
         <button class="btn btn-ghost btn-sm" id="signout" type="button"></button>
       </div>
     </div>
@@ -30,7 +30,7 @@
   <main class="container page">
     <div class="page-head">
       <div>
-        <h1>Your money</h1>
+        <h1 id="greeting">Your money</h1>
         <p class="small muted" id="overall" style="margin-top:4px">&nbsp;</p>
       </div>
       <div class="month-switch">
@@ -44,7 +44,13 @@
     <div class="accounts" id="accounts"></div>
 
     <div class="cols" id="content" hidden>
-      <div class="stack" id="main"></div>
+      <div>
+        <div class="stack" id="main"></div>
+        <details class="surface hist-box" id="history-box">
+          <summary id="history-summary"></summary>
+          <div class="table-wrap" id="history"></div>
+        </details>
+      </div>
       <aside class="side" id="coach"></aside>
     </div>
   </main>
@@ -60,7 +66,7 @@
       </div>
       <div class="grid2">
         <div class="field">
-          <label for="entry-amount">Amount (RM)</label>
+          <label for="entry-amount" id="entry-amount-label">Amount (RM)</label>
           <input class="input num" id="entry-amount" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0.00" />
         </div>
         <div class="field">
@@ -68,6 +74,40 @@
           <input class="input" id="entry-date" type="date" />
         </div>
       </div>
+
+      <!-- Passive income: how much it moved in the past -->
+      <div class="note-box" id="passive-hint" hidden></div>
+
+      <!-- Bill with a promo / first-months discount -->
+      <div id="promo-block" hidden>
+        <label class="check"><input type="checkbox" id="promo-on" /> This bill has a promo or discount for the first months</label>
+        <div class="fieldset-box" id="promo-fields" style="margin-top:10px" hidden>
+          <div class="grid2">
+            <div class="field">
+              <label for="promo-regular">Regular price (RM)</label>
+              <input class="input num" id="promo-regular" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0.00" />
+            </div>
+            <div class="field">
+              <label for="promo-months">Promo months</label>
+              <input class="input num" id="promo-months" type="number" inputmode="numeric" step="1" min="1" max="60" placeholder="3" />
+            </div>
+          </div>
+          <p class="tiny muted">The amount above is what you pay now. After the promo months, this bill switches to the regular price by itself.</p>
+        </div>
+      </div>
+
+      <!-- Expense that was discounted -->
+      <div id="expense-block" hidden>
+        <label class="check"><input type="checkbox" id="disc-on" /> This was discounted</label>
+        <div class="fieldset-box" id="disc-fields" style="margin-top:10px" hidden>
+          <div class="field">
+            <label for="disc-regular">Normal price (RM)</label>
+            <input class="input num" id="disc-regular" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0.00" />
+          </div>
+          <p class="tiny muted">We'll show how much you saved.</p>
+        </div>
+      </div>
+
       <div class="field">
         <label for="entry-note">Note <span class="muted" id="entry-note-opt" style="font-weight:400">(optional)</span></label>
         <textarea class="textarea" id="entry-note" maxlength="500" rows="3"></textarea>
@@ -77,6 +117,17 @@
         <button class="btn btn-hero" type="submit" id="entry-save">Save</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Remove a repeating entry -->
+  <dialog id="remove-dialog" class="narrow">
+    <h2 id="remove-title"></h2>
+    <p class="desc">This item repeats every month. Choose how much to remove.</p>
+    <div class="dialog-actions stack-actions" style="margin-top:20px">
+      <button class="btn btn-outline" type="button" id="remove-one">This month only</button>
+      <button class="btn btn-hero" type="button" id="remove-future">This and all future months</button>
+      <button class="btn btn-ghost" type="button" data-close>Cancel</button>
+    </div>
   </dialog>
 
   <!-- New / rename account -->

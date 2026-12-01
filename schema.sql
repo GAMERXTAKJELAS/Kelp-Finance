@@ -1,7 +1,8 @@
 -- Kelp Finance - Cloudflare D1 (SQLite) schema.
--- Create:  npx wrangler d1 execute kelp-finance-db --remote --file=schema.sql
--- Local:   npx wrangler d1 execute kelp-finance-db --local  --file=schema.sql
--- Safe to run more than once (IF NOT EXISTS).
+-- This file is the FULL schema for a brand-new database. Safe to run more than once.
+--
+-- Already created the older tables in the D1 Console? Do NOT re-run this file.
+-- Run only the "UPGRADE" statements at the bottom, one at a time.
 
 PRAGMA foreign_keys = ON;
 
@@ -35,19 +36,36 @@ CREATE TABLE IF NOT EXISTS accounts (
 CREATE INDEX IF NOT EXISTS accounts_user_idx ON accounts(user_id);
 
 -- Money is stored as whole sen (RM 12.50 = 1250) so sums never drift.
+--   series_id   groups the same repeating item across months (salary, rent, dividend...)
+--   regular_sen the normal price when this entry has a discount / promo
+--   promo_until last month (YYYY-MM) the promo price applies; after it the bill switches to regular_sen
+--   estimated   1 = amount was guessed from past months (passive income) and not yet confirmed
 CREATE TABLE IF NOT EXISTS entries (
-  id         TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  kind       TEXT NOT NULL CHECK (kind IN ('active_income','passive_income','bill','expense','saving')),
-  title      TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 100),
-  amount_sen INTEGER NOT NULL CHECK (amount_sen >= 0),
-  note       TEXT CHECK (note IS NULL OR length(note) <= 500),
-  entry_date TEXT NOT NULL,                       -- YYYY-MM-DD
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  id          TEXT PRIMARY KEY,
+  account_id  TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL CHECK (kind IN ('active_income','passive_income','bill','expense','saving')),
+  title       TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 100),
+  amount_sen  INTEGER NOT NULL CHECK (amount_sen >= 0),
+  note        TEXT CHECK (note IS NULL OR length(note) <= 500),
+  entry_date  TEXT NOT NULL,                      -- YYYY-MM-DD
+  series_id   TEXT,
+  regular_sen INTEGER,
+  promo_until TEXT,
+  estimated   INTEGER NOT NULL DEFAULT 0,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS entries_account_date_idx ON entries(account_id, entry_date);
 CREATE INDEX IF NOT EXISTS entries_user_date_idx ON entries(user_id, entry_date);
+CREATE INDEX IF NOT EXISTS entries_series_idx ON entries(series_id, entry_date);
+
+-- A row here means "this month already received its carried-over items", so deleted items never come back.
+CREATE TABLE IF NOT EXISTS month_init (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  period     TEXT NOT NULL,                       -- YYYY-MM
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (account_id, period)
+);
 
 CREATE TABLE IF NOT EXISTS ai_insights (
   id         TEXT PRIMARY KEY,
@@ -58,3 +76,30 @@ CREATE TABLE IF NOT EXISTS ai_insights (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS ai_insights_account_idx ON ai_insights(account_id, period, created_at DESC);
+
+-- A user's own AI provider key, encrypted by the Worker (AES-GCM) before it is stored.
+CREATE TABLE IF NOT EXISTS user_ai (
+  user_id    TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  provider   TEXT NOT NULL,
+  model      TEXT NOT NULL,
+  key_enc    TEXT NOT NULL,
+  key_iv     TEXT NOT NULL,
+  key_hint   TEXT NOT NULL,                       -- last 4 characters, for display only
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+/* ------------------------------------------------------------------
+UPGRADE for a database created with the older schema.
+Run these one at a time in the D1 Console (skip any that error with "duplicate column"):
+
+ALTER TABLE users ADD COLUMN google_sub TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_idx ON users(google_sub);
+ALTER TABLE entries ADD COLUMN series_id TEXT;
+ALTER TABLE entries ADD COLUMN regular_sen INTEGER;
+ALTER TABLE entries ADD COLUMN promo_until TEXT;
+ALTER TABLE entries ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0;
+UPDATE entries SET series_id = id WHERE series_id IS NULL;
+CREATE INDEX IF NOT EXISTS entries_series_idx ON entries(series_id, entry_date);
+CREATE TABLE IF NOT EXISTS month_init (account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, period TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (account_id, period));
+CREATE TABLE IF NOT EXISTS user_ai (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, provider TEXT NOT NULL, model TEXT NOT NULL, key_enc TEXT NOT NULL, key_iv TEXT NOT NULL, key_hint TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+------------------------------------------------------------------ */

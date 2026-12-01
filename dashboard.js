@@ -1,4 +1,4 @@
-/* Dashboard: accounts, monthly entries, summary and the AI money coach. */
+/* Dashboard: accounts, monthly entries, carry-over, history and the AI money coach. */
 (function () {
   "use strict";
 
@@ -12,7 +12,12 @@
     period: toPeriod(new Date()),
     current: [],
     previous: [],
+    opening: 0,
+    savedBefore: 0,
+    passiveHistory: {},
     totals: [],
+    totalsOpening: 0,
+    history: [],
     insight: null,
     loading: true,
     generating: false,
@@ -21,10 +26,21 @@
     entryCtx: null,
     renameTarget: null,
     deleteTarget: null,
+    removeTarget: null,
   };
 
   const active = () => state.accounts.find((a) => a.id === state.accountId) || null;
   const byKind = (list, kind) => list.filter((e) => e.kind === kind);
+  const monthsBetween = (from, to) => {
+    const [y1, m1] = from.split("-").map(Number);
+    const [y2, m2] = to.split("-").map(Number);
+    return (y2 - y1) * 12 + (m2 - m1);
+  };
+  const shortMonth = (period) => {
+    const [y, m] = period.split("-").map(Number);
+    return new Date(y, m - 1, 1).toLocaleDateString("en-MY", { month: "short", year: "2-digit" });
+  };
+  const discountOf = (e) => (e.regular_price !== null && e.regular_price > e.amount ? e.regular_price - e.amount : 0);
 
   /* ---------- URL <-> state ---------- */
   function readUrl() {
@@ -49,7 +65,7 @@
       if (!inside) dialog.close();
     });
   }
-  ["entry-dialog", "account-dialog", "delete-dialog"].forEach((id) => wireDialog($(id)));
+  ["entry-dialog", "account-dialog", "delete-dialog", "remove-dialog"].forEach((id) => wireDialog($(id)));
 
   /* ---------- rendering ---------- */
   function renderHeader() {
@@ -59,9 +75,10 @@
     $("today").hidden = state.period === toPeriod(new Date());
 
     const all = summarize(state.totals);
+    const closing = Math.round((state.totalsOpening + all.balance) * 100) / 100;
     $("overall").innerHTML =
-      "All accounts in " + esc(periodLabel(state.period)) + ': <span class="num semibold' + (all.balance < 0 ? " t-danger" : "") + '">' +
-      esc(formatRM(all.balance)) + "</span> left · " + esc(formatRM(all.totalIncome)) + " in · " + esc(formatRM(all.savings)) + " saved";
+      "All accounts in " + esc(periodLabel(state.period)) + ': <span class="num semibold' + (closing < 0 ? " t-danger" : "") + '">' +
+      esc(formatRM(closing)) + "</span> available · " + esc(formatRM(all.totalIncome)) + " in this month · " + esc(formatRM(all.savings)) + " saved";
   }
 
   function renderAccounts() {
@@ -86,6 +103,15 @@
     $("accounts").innerHTML = html + '<button type="button" class="btn btn-outline btn-sm" style="height:36px" data-act="new">' + ICONS.plus + " New account</button>";
   }
 
+  function chipsFor(e) {
+    let out = "";
+    if (e.estimated) out += ' <span class="chip chip-est" title="Guessed from your past months. Tap to enter the real amount.">estimate</span>';
+    if (e.promo_until && e.regular_price !== null) {
+      out += ' <span class="chip chip-promo" title="Switches to ' + esc(formatRM(e.regular_price)) + ' after the promo">promo until ' + esc(shortMonth(e.promo_until)) + "</span>";
+    }
+    return out;
+  }
+
   function sectionHtml(kind, allowCopy) {
     const meta = KINDS[kind];
     const list = byKind(state.current, kind);
@@ -106,18 +132,22 @@
         list
           .map((e) => {
             const date = new Date(e.entry_date + "T00:00:00").toLocaleDateString("en-MY", { day: "numeric", month: "short" });
+            const was = discountOf(e) > 0 ? '<span class="was num">' + esc(formatRM(e.regular_price)) + "</span>" : "";
             return (
               "<li>" +
               '<button type="button" class="main" data-act="edit" data-id="' + esc(e.id) + '" aria-label="Edit ' + esc(e.title) + '">' +
-              '<p class="title truncate">' + esc(e.title) + "</p>" +
+              '<p class="title truncate">' + esc(e.title) + chipsFor(e) + "</p>" +
               '<p class="tiny muted truncate">' + esc(date) + (e.note ? " · " + esc(e.note) : "") + "</p></button>" +
-              '<span class="num small semibold">' + esc(formatRM(e.amount)) + "</span>" +
+              '<span class="amt">' + was + '<span class="num small semibold">' + esc(formatRM(e.amount)) + "</span></span>" +
               '<button type="button" class="del" data-act="remove" data-id="' + esc(e.id) + '" aria-label="Delete ' + esc(e.title) + '">' + ICONS.trash + "</button>" +
               "</li>"
             );
           })
           .join("") +
-        "</ul>";
+        "</ul>" +
+        (kind === "passive_income" && list.some((e) => e.estimated)
+          ? '<p class="tiny muted" style="margin-top:12px">Passive income changes from month to month. Items marked <b>estimate</b> use the average of your last 3 months. Tap one and enter what you really received.</p>'
+          : "");
     }
 
     return (
@@ -130,26 +160,34 @@
   }
 
   function summaryHtml(s, accountName) {
+    const closing = Math.round((state.opening + s.balance) * 100) / 100;
     const pct = (v) => (s.totalIncome > 0 ? Math.min(100, (v / s.totalIncome) * 100) : 0);
     const out = s.bills + s.expenses + s.savings;
+    const discount = Math.round(state.current.reduce((a, e) => a + discountOf(e), 0) * 100) / 100;
+    const savedSoFar = Math.round((state.savedBefore + s.savings) * 100) / 100;
+    const sign = (v) => (v < 0 ? "\u2212 " : "+ ");
     const rows = [
-      ["Active income", s.activeIncome, "t-active", "+"],
-      ["Passive income", s.passiveIncome, "t-passive", "+"],
-      ["Bills", s.bills, "t-bill", "\u2212"],
-      ["Expenses", s.expenses, "t-expense", "\u2212"],
-      ["Savings", s.savings, "t-saving", "\u2212"],
+      ["Active income", s.activeIncome, "t-active", "+ "],
+      ["Passive income", s.passiveIncome, "t-passive", "+ "],
+      ["Bills", s.bills, "t-bill", "\u2212 "],
+      ["Expenses", s.expenses, "t-expense", "\u2212 "],
+      ["Savings", s.savings, "t-saving", "\u2212 "],
     ];
     return (
       '<section class="surface overflow-hidden"><div class="summary-top">' +
-      '<p class="small muted semibold">Sum of all · ' + esc(accountName) + "</p>" +
-      '<p class="num big' + (s.balance < 0 ? " t-danger" : "") + '">' + esc(formatRM(s.balance)) + "</p>" +
-      '<p class="small muted" style="margin-top:4px">' + (s.balance < 0 ? "You spent more than you earned this month." : "Left after bills, expenses and savings.") + "</p>" +
+      '<p class="small muted semibold">Money available · ' + esc(accountName) + "</p>" +
+      '<p class="num big' + (closing < 0 ? " t-danger" : "") + '">' + esc(formatRM(closing)) + "</p>" +
+      '<p class="small muted" style="margin-top:4px">' + (closing < 0 ? "You are spending more than you have." : "Carried over plus this month, after bills, expenses and savings.") + "</p>" +
+      '<div class="carry-row"><span class="muted">Carried over from earlier months</span><span class="num semibold' + (state.opening < 0 ? " t-danger" : "") + '">' + esc(formatRM(state.opening)) + "</span></div>" +
+      '<div class="carry-row" style="margin-top:6px"><span class="muted">Left from this month alone</span><span class="num semibold' + (s.balance < 0 ? " t-danger" : "") + '">' + esc(formatRM(s.balance)) + "</span></div>" +
       '<div class="stack-bar"><div class="bg-bill" style="width:' + pct(s.bills) + '%"></div><div class="bg-expense" style="width:' + pct(s.expenses) + '%"></div><div class="bg-saving" style="width:' + pct(s.savings) + '%"></div></div>' +
       '<p class="tiny muted" style="margin-top:8px">' +
       (s.totalIncome > 0 ? Math.round(pct(out)) + "% of income used · saving " + s.savingsRate + "%" : "Add income to see how it's being used.") + "</p></div>" +
       '<div class="summary-rows">' +
-      rows.map((r) => '<div><span class="muted">' + r[0] + '</span><span class="num semibold ' + r[2] + '">' + r[3] + " " + esc(formatRM(r[1])) + "</span></div>").join("") +
+      rows.map((r) => '<div><span class="muted">' + r[0] + '</span><span class="num semibold ' + r[2] + '">' + r[3] + esc(formatRM(r[1])) + "</span></div>").join("") +
       '<div style="padding:12px 0"><span class="semibold">Total income</span><span class="num bold">' + esc(formatRM(s.totalIncome)) + "</span></div>" +
+      (discount > 0 ? '<div><span class="muted">Saved from discounts</span><span class="num semibold t-passive">' + esc(formatRM(discount)) + "</span></div>" : "") +
+      '<div><span class="muted">Saved so far (all months)</span><span class="num semibold t-saving">' + esc(formatRM(savedSoFar)) + "</span></div>" +
       "</div></section>"
     );
   }
@@ -162,9 +200,29 @@
       return;
     }
     $("main").innerHTML =
-      '<div class="pair">' + sectionHtml("active_income", true) + sectionHtml("passive_income", true) + "</div>" +
-      sectionHtml("bill", true) + sectionHtml("expense", false) + sectionHtml("saving", true) +
+      '<div class="pair">' + sectionHtml("active_income", false) + sectionHtml("passive_income", false) + "</div>" +
+      sectionHtml("bill", false) + sectionHtml("expense", false) + sectionHtml("saving", true) +
       summaryHtml(summarize(state.current), acc.name);
+  }
+
+  function renderHistory() {
+    $("history-summary").innerHTML = ICONS.history + " Month-by-month history";
+    const months = state.history.slice().reverse();
+    if (!months.length) {
+      $("history").innerHTML = '<p class="small muted" style="padding:0 8px">Your past months will show up here.</p>';
+      return;
+    }
+    $("history").innerHTML =
+      '<table class="hist"><thead><tr><th>Month</th><th>Income</th><th>Bills + expenses</th><th>Saved</th><th>Left</th><th>Balance carried</th></tr></thead><tbody>' +
+      months
+        .map(
+          (m) =>
+            "<tr><td>" + esc(shortMonth(m.period)) + '</td><td class="num">' + esc(formatRM(m.income)) + '</td><td class="num">' + esc(formatRM(m.bills + m.expenses)) +
+            '</td><td class="num">' + esc(formatRM(m.savings)) + '</td><td class="num' + (m.balance < 0 ? " t-danger" : "") + '">' + esc(formatRM(m.balance)) +
+            '</td><td class="num semibold' + (m.closing < 0 ? " t-danger" : "") + '">' + esc(formatRM(m.closing)) + "</td></tr>",
+        )
+        .join("") +
+      "</tbody></table>";
   }
 
   function ringHtml(score) {
@@ -194,7 +252,7 @@
       body =
         '<div class="coach-body"><div class="skeleton" style="height:64px"></div><div class="skeleton" style="height:16px;width:75%"></div>' +
         '<div class="skeleton" style="height:16px;width:66%"></div><div class="skeleton" style="height:80px"></div>' +
-        (state.generating ? '<p class="tiny muted center">Reading your month…</p>' : "") + "</div>";
+        (state.generating ? '<p class="tiny muted center">Reading your month and your past months…</p>' : "") + "</div>";
     } else if (ins) {
       const when = new Date(state.insight.created_at).toLocaleString("en-MY", { dateStyle: "medium", timeStyle: "short" });
       body =
@@ -208,7 +266,7 @@
     } else {
       body =
         '<div class="coach-empty"><p class="small muted">' +
-        (hasEntries ? "Get an honest read on this month, plus tips to save and earn more." : "Add a few entries this month, then ask the coach for a summary.") +
+        (hasEntries ? "Get an honest read on this month. The coach also looks at your earlier months to spot patterns." : "Add a few entries this month, then ask the coach for a summary.") +
         '</p><button type="button" class="btn btn-hero" data-act="generate"' + (hasEntries ? "" : " disabled") + ">" + ICONS.sparkles + " Summarise my month</button></div>";
     }
 
@@ -227,10 +285,22 @@
     renderHeader();
     renderAccounts();
     renderMain();
+    renderHistory();
     renderCoach();
   }
 
   /* ---------- data loading ---------- */
+  function applyEntries(entries, totals, history) {
+    state.current = entries.current;
+    state.previous = entries.previous;
+    state.opening = entries.opening;
+    state.savedBefore = entries.saved_before;
+    state.passiveHistory = entries.passive_history || {};
+    state.totals = totals.totals;
+    state.totalsOpening = totals.opening;
+    state.history = history.months;
+  }
+
   async function loadMonth() {
     const acc = active();
     if (!acc) return;
@@ -240,15 +310,15 @@
     renderAll();
     try {
       const q = "account=" + encodeURIComponent(acc.id) + "&period=" + encodeURIComponent(state.period);
-      const [entries, totals, insight] = await Promise.all([
-        api("/api/entries?" + q),
+      // Entries first: opening a month is what brings the repeating items in.
+      const entries = await api("/api/entries?" + q);
+      const [totals, insight, history] = await Promise.all([
         api("/api/entries/totals?period=" + encodeURIComponent(state.period)),
         api("/api/insights?" + q),
+        api("/api/history?account=" + encodeURIComponent(acc.id)),
       ]);
       if (token !== state.token) return; // a newer request replaced this one
-      state.current = entries.current;
-      state.previous = entries.previous;
-      state.totals = totals.totals;
+      applyEntries(entries, totals, history);
       state.insight = insight.insight;
     } catch (err) {
       if (token !== state.token) return;
@@ -265,11 +335,13 @@
     const token = ++state.token;
     try {
       const q = "account=" + encodeURIComponent(acc.id) + "&period=" + encodeURIComponent(state.period);
-      const [entries, totals] = await Promise.all([api("/api/entries?" + q), api("/api/entries/totals?period=" + encodeURIComponent(state.period))]);
+      const [entries, totals, history] = await Promise.all([
+        api("/api/entries?" + q),
+        api("/api/entries/totals?period=" + encodeURIComponent(state.period)),
+        api("/api/history?account=" + encodeURIComponent(acc.id)),
+      ]);
       if (token !== state.token) return;
-      state.current = entries.current;
-      state.previous = entries.previous;
-      state.totals = totals.totals;
+      applyEntries(entries, totals, history);
     } catch (err) {
       toast(err.message, "error");
     }
@@ -296,6 +368,20 @@
     return periodRange(period).start;
   }
 
+  function passiveHintText(entry) {
+    const past = entry && state.passiveHistory[entry.series_id] ? state.passiveHistory[entry.series_id] : [];
+    if (!past.length) {
+      return "Passive income changes from month to month. Enter what you actually received. Next month, we'll suggest an estimate from your past months.";
+    }
+    const amounts = past.map((p) => p.amount);
+    const avg = amounts.reduce((a, b) => a + b, 0) / amounts.length;
+    return (
+      "<b>Past months:</b> " + past.map((p) => esc(shortMonth(p.period)) + " " + esc(formatRM(p.amount))).join(" · ") +
+      "<br><b>Average</b> " + esc(formatRM(avg)) + " · <b>range</b> " + esc(formatRM(Math.min(...amounts))) + " to " + esc(formatRM(Math.max(...amounts))) +
+      ". Plan with the low end and treat anything above it as a bonus."
+    );
+  }
+
   function openEntry(kind, entry) {
     const meta = KINDS[kind];
     state.entryCtx = { kind, entry: entry || null };
@@ -304,6 +390,7 @@
     $("entry-title").value = entry ? entry.title : "";
     $("entry-title").placeholder = meta.titleHint;
     $("entry-amount").value = entry ? String(entry.amount) : "";
+    $("entry-amount-label").textContent = kind === "bill" ? "Amount you pay now (RM)" : "Amount (RM)";
     const range = periodRange(state.period);
     $("entry-date").min = range.start;
     $("entry-date").max = range.end;
@@ -311,9 +398,33 @@
     $("entry-note").value = entry && entry.note ? entry.note : "";
     $("entry-note").placeholder = kind === "expense" ? "What was it for? e.g. Group study snacks" : "Anything to remember";
     $("entry-note-opt").hidden = kind === "expense";
+
+    // Passive income: show how much it moved before.
+    const hint = $("passive-hint");
+    hint.hidden = kind !== "passive_income";
+    if (kind === "passive_income") hint.innerHTML = passiveHintText(entry);
+
+    // Bill promo
+    $("promo-block").hidden = kind !== "bill";
+    const hasPromo = !!(entry && entry.promo_until && entry.regular_price !== null);
+    $("promo-on").checked = hasPromo;
+    $("promo-fields").hidden = !hasPromo;
+    $("promo-regular").value = hasPromo ? String(entry.regular_price) : "";
+    $("promo-months").value = hasPromo ? String(Math.max(1, monthsBetween(entry.entry_date.slice(0, 7), entry.promo_until) + 1)) : "";
+
+    // Expense discount
+    $("expense-block").hidden = kind !== "expense";
+    const hasDisc = !!(entry && entry.regular_price !== null);
+    $("disc-on").checked = hasDisc;
+    $("disc-fields").hidden = !hasDisc;
+    $("disc-regular").value = hasDisc ? String(entry.regular_price) : "";
+
     $("entry-dialog").showModal();
     $("entry-title").focus();
   }
+
+  $("promo-on").addEventListener("change", (e) => ($("promo-fields").hidden = !e.target.checked));
+  $("disc-on").addEventListener("change", (e) => ($("disc-fields").hidden = !e.target.checked));
 
   $("entry-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -326,7 +437,22 @@
     if ($("entry-amount").value === "" || !Number.isFinite(value) || value < 0) return toast("Enter a valid amount", "error");
     if (!date) return toast("Pick a date", "error");
 
-    const row = { title, amount: Math.round(value * 100) / 100, entry_date: date, note: $("entry-note").value.trim() || null };
+    const row = { title, amount: Math.round(value * 100) / 100, entry_date: date, note: $("entry-note").value.trim() || null, regular_price: null, promo_months: null };
+
+    if (ctx.kind === "bill" && $("promo-on").checked) {
+      const regular = Number($("promo-regular").value);
+      const months = Number($("promo-months").value);
+      if ($("promo-regular").value === "" || !Number.isFinite(regular) || regular < 0) return toast("Enter the regular price", "error");
+      if (!Number.isInteger(months) || months < 1 || months > 60) return toast("Promo months must be a whole number from 1 to 60", "error");
+      row.regular_price = Math.round(regular * 100) / 100;
+      row.promo_months = months;
+    }
+    if (ctx.kind === "expense" && $("disc-on").checked) {
+      const regular = Number($("disc-regular").value);
+      if ($("disc-regular").value === "" || !Number.isFinite(regular) || regular < 0) return toast("Enter the normal price", "error");
+      row.regular_price = Math.round(regular * 100) / 100;
+    }
+
     const btn = $("entry-save");
     btn.disabled = true;
     btn.textContent = "Saving…";
@@ -342,6 +468,28 @@
       btn.disabled = false;
       btn.textContent = "Save";
     }
+  });
+
+  /* ---------- removing entries ---------- */
+  async function removeEntry(id, scope) {
+    try {
+      await api("/api/entries/" + id + (scope === "future" ? "?scope=future" : ""), { method: "DELETE" });
+      toast(scope === "future" ? "Removed from this and future months" : "Removed");
+      await refreshEntries();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  $("remove-one").addEventListener("click", async () => {
+    const t = state.removeTarget;
+    $("remove-dialog").close();
+    if (t) await removeEntry(t.id, "one");
+  });
+  $("remove-future").addEventListener("click", async () => {
+    const t = state.removeTarget;
+    $("remove-dialog").close();
+    if (t) await removeEntry(t.id, "future");
   });
 
   /* ---------- account dialogs ---------- */
@@ -446,17 +594,20 @@
       return $("delete-dialog").showModal();
     }
     if (act === "add") return openEntry(kind, null);
-    if (act === "edit") return openEntry(state.current.find((x) => x.id === id).kind, state.current.find((x) => x.id === id));
+    if (act === "edit") {
+      const entry = state.current.find((x) => x.id === id);
+      return entry && openEntry(entry.kind, entry);
+    }
     if (act === "remove") {
-      el.disabled = true;
-      try {
-        await api("/api/entries/" + id, { method: "DELETE" });
-        toast("Removed");
-        await refreshEntries();
-      } catch (err) {
-        toast(err.message, "error");
-        el.disabled = false;
+      const entry = state.current.find((x) => x.id === id);
+      if (!entry) return;
+      if (KINDS[entry.kind].repeats) {
+        state.removeTarget = entry;
+        $("remove-title").textContent = 'Remove "' + entry.title + '"?';
+        return $("remove-dialog").showModal();
       }
+      el.disabled = true;
+      await removeEntry(id, "one");
       return;
     }
     if (act === "copy") {
@@ -478,6 +629,7 @@
   $("prev").innerHTML = ICONS.left;
   $("next").innerHTML = ICONS.right;
   $("signout").innerHTML = ICONS.logout + " Sign out";
+  $("profile-link").innerHTML = ICONS.user + " Profile";
 
   function changeMonth(period) {
     state.period = period;

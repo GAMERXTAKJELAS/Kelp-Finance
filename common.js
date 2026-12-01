@@ -14,6 +14,10 @@
     no_entries: "Add some entries this month first.",
     too_soon: "Please wait a few seconds before asking again.",
     daily_limit: "You've used today's AI summaries. Try again tomorrow.",
+    ai_key_invalid: "Your AI key was rejected. Check it on the Profile page.",
+    ai_rate_limited: "Your AI provider says you are going too fast. Try again in a minute.",
+    ai_model_invalid: "Your AI provider does not know that model name. Check it on the Profile page.",
+    encryption_unavailable: "Saving your own key is not set up on this server yet.",
     ai_unavailable: "The AI coach is not set up on this server yet.",
     ai_failed: "The AI coach could not answer. Please try again.",
     database_error: "The database is unavailable right now.",
@@ -72,11 +76,11 @@
 
   /* ---------- money + periods (same rules as the Worker) ---------- */
   const KINDS = {
-    active_income: { label: "Active income", singular: "active income", hint: "Money you work for \u2014 part-time job, freelance, allowance.", tone: "active", titleHint: "e.g. Part-time barista" },
-    passive_income: { label: "Passive income", singular: "passive income", hint: "Money that comes in on its own \u2014 dividends, interest, rent.", tone: "passive", titleHint: "e.g. ASB dividend" },
-    bill: { label: "Bills", singular: "bill", hint: "Fixed monthly costs \u2014 rent, phone, subscriptions, PTPTN.", tone: "bill", titleHint: "e.g. Phone plan" },
-    expense: { label: "Expenses", singular: "expense", hint: "Day-to-day spending \u2014 food, transport, shopping.", tone: "expense", titleHint: "e.g. Lunch at cafeteria" },
-    saving: { label: "Savings", singular: "saving", hint: "Money you set aside \u2014 emergency fund, ASB, goals.", tone: "saving", titleHint: "e.g. Emergency fund" },
+    active_income: { label: "Active income", singular: "active income", hint: "Money you work for \u2014 part-time job, freelance, allowance. Repeats every month until you remove it.", tone: "active", titleHint: "e.g. Part-time barista", repeats: true },
+    passive_income: { label: "Passive income", singular: "passive income", hint: "Money that comes in on its own \u2014 dividends, interest, rent. Repeats monthly as an estimate you can correct.", tone: "passive", titleHint: "e.g. ASB dividend", repeats: true },
+    bill: { label: "Bills", singular: "bill", hint: "Fixed monthly costs \u2014 rent, phone, subscriptions, PTPTN. Repeats every month until you remove it.", tone: "bill", titleHint: "e.g. Phone plan", repeats: true },
+    expense: { label: "Expenses", singular: "expense", hint: "Day-to-day spending \u2014 food, transport, shopping.", tone: "expense", titleHint: "e.g. Lunch at cafeteria", repeats: false },
+    saving: { label: "Savings", singular: "saving", hint: "Money you set aside \u2014 emergency fund, ASB, goals.", tone: "saving", titleHint: "e.g. Emergency fund", repeats: false },
   };
 
   const round2 = (n) => Math.round(n * 100) / 100;
@@ -133,6 +137,9 @@
     comment: svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'),
     bulb: svg('<path d="M15 14c.2-1 .7-1.7 1.5-2.5A5 5 0 0 0 8 8c0 1.3.5 2.5 1.5 3.5.8.8 1.3 1.5 1.5 2.5M9 18h6M10 22h4"/>'),
     trend: svg('<path d="m22 7-8.5 8.5-5-5L2 17M16 7h6v6"/>'),
+    repeat: svg('<path d="m17 2 4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3"/>'),
+    user: svg('<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>'),
+    history: svg('<path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l4 2"/>'),
   };
 
   window.Kelp = { esc, api, toast, KINDS, summarize, formatRM, toPeriod, periodRange, shiftPeriod, periodLabel, isValidPeriod, ICONS };
