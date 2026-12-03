@@ -321,3 +321,95 @@ dialog .form { margin-top: 16px; }
 @media (prefers-reduced-motion: reduce) {
   .float-card, .spin, .skeleton { animation: none; }
 }
+
+/* ==================================================================
+   Responsive: small phone -> big phone -> tablet -> desktop
+   ================================================================== */
+html { -webkit-tap-highlight-color: transparent; }
+button, a, summary, label, select { touch-action: manipulation; }
+body { min-height: 100vh; min-height: 100dvh; overflow-x: hidden; }
+
+/* Keep content clear of phone notches and rounded corners. */
+.container { padding-left: max(20px, env(safe-area-inset-left)); padding-right: max(20px, env(safe-area-inset-right)); }
+.app-header { padding-top: env(safe-area-inset-top); }
+.auth-wrap { min-height: 100vh; min-height: 100dvh; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+
+/* Grid children must be allowed to shrink, otherwise date inputs and long names push the page sideways. */
+.grid2 > *, .field, .pair > *, .stack > *, .cols > * { min-width: 0; }
+
+/* Dashboard layout: phone/tablet = one column (entries, coach, history). Desktop = entries + history left, coach right. */
+.cols { grid-template-areas: "main" "side" "hist"; }
+.cols > #main { grid-area: main; }
+.cols > .side { grid-area: side; }
+.cols > .hist-box { grid-area: hist; margin-top: 0; }
+@media (min-width: 1024px) {
+  .cols { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); grid-template-areas: "main side" "hist side"; grid-template-rows: auto 1fr; }
+}
+
+/* Cash / online totals sit side by side when there is room, stack when there is not. */
+.wallets { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.wallet { min-width: 0; }
+
+/* Long labels wrap, amounts never break. */
+.carry-row { gap: 12px; }
+.carry-row > span:first-child { min-width: 0; }
+.carry-row .num, .summary-rows .num, .entries .amt { white-space: nowrap; }
+.summary-rows > div { gap: 12px; }
+
+/* Dialogs never grow taller than the screen. */
+dialog { max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; }
+
+/* iOS zooms the page when a text field is smaller than 16px. */
+@media (max-width: 900px) {
+  .input, .textarea, select.input { font-size: 16px; }
+}
+
+@media (max-width: 767px) {
+  .page { padding-top: 16px; padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  .page-head h1 { font-size: 1.5rem; }
+  .month-switch { width: 100%; justify-content: space-between; }
+  .month-switch .label { flex: 1; min-width: 0; }
+  .hide-sm { display: none; }
+  .section, .coach { padding: 16px; }
+  .summary-top { padding: 18px; }
+  .summary-top .big { font-size: 2rem; }
+  .summary-rows { padding: 4px 18px; }
+  .hero { padding-bottom: 40px; }
+  .hero-art img { height: 340px; }
+  .float-card { left: 8px; bottom: 16px; width: 13rem; }
+  .features { padding-bottom: 56px; }
+  .auth-card { padding: 20px; margin-top: 24px; }
+  .menu { left: auto; right: 0; }
+  #toasts { left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); }
+}
+
+/* Phones: dialogs slide up from the bottom like a sheet. */
+@media (max-width: 560px) {
+  dialog, dialog.narrow {
+    width: 100%; max-width: 100%; margin: auto 0 0; border-radius: 24px 24px 0 0;
+    padding: 20px 20px calc(20px + env(safe-area-inset-bottom));
+    max-height: 92vh; max-height: 92dvh;
+  }
+}
+
+@media (max-width: 400px) {
+  .container { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+  .grid2 { grid-template-columns: 1fr; }
+  .btn { padding: 0 12px; }
+  .logo-text { font-size: 1rem; }
+  .wallets { grid-template-columns: 1fr; }
+}
+
+/* Fingers need bigger targets than mouse pointers. */
+@media (pointer: coarse) {
+  .btn { min-height: 44px; }
+  .btn-sm { min-height: 40px; }
+  .btn-icon { width: 40px; height: 40px; }
+  .input { height: 48px; }
+  .entries li { padding: 8px 0; }
+  .entries .del { padding: 11px; opacity: 0.85; }
+  .acc-pill .name { padding: 12px 8px 12px 16px; }
+  .acc-pill .more { padding: 10px; }
+  .menu button { padding: 12px 10px; }
+  .check input { width: 20px; height: 20px; }
+}

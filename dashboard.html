@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Dashboard — Kelp Finance</title>
   <meta name="description" content="Your accounts, income, bills, expenses, savings and AI money coach." />
   <meta name="robots" content="noindex" />
@@ -21,8 +21,8 @@
         <span class="logo-text">Kelp Finance</span>
       </a>
       <div class="row" style="gap:4px">
-        <a class="btn btn-ghost btn-sm" href="/profile" id="profile-link"></a>
-        <button class="btn btn-ghost btn-sm" id="signout" type="button"></button>
+        <a class="btn btn-ghost btn-sm" href="/profile" id="profile-link" aria-label="Profile"></a>
+        <button class="btn btn-ghost btn-sm" id="signout" aria-label="Sign out" type="button"></button>
       </div>
     </div>
   </header>
@@ -45,14 +45,12 @@
     <div class="wallets" id="wallets"></div>
 
     <div class="cols" id="content" hidden>
-      <div>
-        <div class="stack" id="main"></div>
-        <details class="surface hist-box" id="history-box">
-          <summary id="history-summary"></summary>
-          <div class="table-wrap" id="history"></div>
-        </details>
-      </div>
+      <div class="stack" id="main"></div>
       <aside class="side" id="coach"></aside>
+      <details class="surface hist-box" id="history-box">
+        <summary id="history-summary"></summary>
+        <div class="table-wrap" id="history"></div>
+      </details>
     </div>
   </main>
 

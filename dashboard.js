@@ -836,8 +836,8 @@
   /* ---------- month switch + sign out ---------- */
   $("prev").innerHTML = ICONS.left;
   $("next").innerHTML = ICONS.right;
-  $("signout").innerHTML = ICONS.logout + " Sign out";
-  $("profile-link").innerHTML = ICONS.user + " Profile";
+  $("signout").innerHTML = ICONS.logout + '<span class="hide-sm"> Sign out</span>';
+  $("profile-link").innerHTML = ICONS.user + '<span class="hide-sm"> Profile</span>';
 
   function changeMonth(period) {
     state.period = period;
